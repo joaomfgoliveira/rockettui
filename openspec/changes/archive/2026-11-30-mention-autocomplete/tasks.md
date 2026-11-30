@@ -25,7 +25,7 @@
 - [x] 5.1 Add redaction tests: a sentinel in a member's username and real name and in a room name appears in no `Debug` of the member list, the actions, the effect or the box state, in no failure notice and in no log line; update the Insert-mode help text for `@` and `#`; verify `cargo test` for the redaction and help snapshot tests
 - [x] 5.2 Run `cargo fmt --check`, `cargo clippy` and `cargo test`; verify they pass
 - [x] 5.3 Ask the user to check against their local Docker server: `@` in a room shows its members, the order and the colours, `@here` and `@all`, `#` shows the sidebar rooms, `@ana.` and a dot at the end of a sentence, `bob@example.com` not opening, a thread reply and an edit, `Esc` and `Backspace`, a big room, and that no second request is made while typing; the checks are theirs to run
-- [ ] 5.4 Update the Features list in the Obsidian vault (tick "Mention autocomplete (@ and #)", refresh `Progress` and `Last updated`) when the change is archived
+- [x] 5.4 Update the Features list in the Obsidian vault (tick "Mention autocomplete (@ and #)", refresh `Progress` and `Last updated`) when the change is archived
 
 ## Workflow follow-up
 
