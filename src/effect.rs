@@ -286,6 +286,14 @@ pub enum Effect {
         parent_id: String,
         follow: bool,
     },
+    /// Fetch the members of `room` for the mention box (`Client::room_members`: the endpoint of the
+    /// room's kind, paged and bounded). Answers `Action::MembersLoaded` or `Action::MembersFailed`.
+    /// Sends the room id and paging numbers only.
+    LoadMembers {
+        room: RoomId,
+        kind: RoomKind,
+        private: bool,
+    },
     /// Fetch the server's custom emojis with `GET emoji-custom.list`. Answers
     /// `Action::CustomEmojisLoaded` or `Action::CustomEmojisFailed`.
     LoadCustomEmojis,
@@ -439,6 +447,7 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
                 Effect::React { .. } => Action::ReactFailed { error },
                 Effect::FollowThread { follow, .. } => Action::FollowFailed { follow, error },
                 Effect::LoadCustomEmojis => Action::CustomEmojisFailed,
+                Effect::LoadMembers { room, .. } => Action::MembersFailed { room },
                 Effect::FetchEmojiImage(emoji) => Action::EmojiImageFailed(emoji),
                 Effect::FetchAttachmentImage(image) => Action::AttachmentImageFailed(image),
                 Effect::LoadVideoPoster(video) => Action::VideoPosterFailed {
@@ -685,6 +694,14 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
                 Err(_) => Vec::new(),
             }
         }
+        Effect::LoadMembers {
+            room,
+            kind,
+            private,
+        } => match client.room_members(&room, kind, private).await {
+            Ok(members) => vec![Action::MembersLoaded { room, members }],
+            Err(_) => vec![Action::MembersFailed { room }],
+        },
         Effect::LoadCustomEmojis => match client.custom_emojis().await {
             Ok(list) => vec![Action::CustomEmojisLoaded(list)],
             Err(_) => vec![Action::CustomEmojisFailed],
@@ -1822,6 +1839,42 @@ mod tests {
             run(Err(ApiError::Client), Effect::LoadCustomEmojis).await,
             [Action::CustomEmojisFailed]
         );
+    }
+
+    #[tokio::test]
+    async fn load_members_answers_with_the_list_or_a_quiet_failure() {
+        let room = RoomId("r1".to_string());
+        let effect = || Effect::LoadMembers {
+            room: RoomId("r1".to_string()),
+            kind: RoomKind::Channel,
+            private: false,
+        };
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/channels.members"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(
+                r#"{"members":[{"username":"bob","name":"Bob"}],"total":1,"success":true}"#,
+                "application/json",
+            ))
+            .mount(&server)
+            .await;
+        match run(Ok(client_for(&server)), effect()).await.as_slice() {
+            [Action::MembersLoaded { room: got, members }] => {
+                assert_eq!(*got, room);
+                assert_eq!(members.len(), 1);
+                assert_eq!(members[0].username, "bob");
+            }
+            other => panic!("expected MembersLoaded, got {other:?}"),
+        }
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/channels.members"))
+            .respond_with(ResponseTemplate::new(403).set_body_raw("{}", "application/json"))
+            .mount(&server)
+            .await;
+        let failed = [Action::MembersFailed { room: room.clone() }];
+        assert_eq!(run(Ok(client_for(&server)), effect()).await, failed);
+        assert_eq!(run(Err(ApiError::Client), effect()).await, failed);
     }
 
     #[tokio::test]

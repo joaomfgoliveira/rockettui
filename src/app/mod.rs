@@ -16,6 +16,7 @@ pub mod history;
 pub mod image_view;
 pub mod input_buf;
 pub mod jump;
+pub mod mention;
 pub mod messages;
 pub mod open;
 pub mod react;
@@ -162,6 +163,8 @@ pub struct App {
     /// Seconds since the Unix epoch, as last reported by `Action::Clock`.
     pub clock_secs: i64,
     pub rooms: Vec<Room>,
+    /// The members of each room the mention box has asked about. Memory only, never saved.
+    pub members: HashMap<RoomId, mention::RoomMembers>,
     pub folders: Vec<Folder>,
     pub messages: HashMap<RoomId, Vec<Message>>,
     /// Per-room history state (D-13): a room with no entry has never been fetched.
@@ -257,6 +260,8 @@ pub struct App {
     pub video: Option<video::Player>,
     /// The reaction picker (`app::react`), when open. Like `context` it is a state, not a mode.
     pub emoji_box: Option<react::EmojiBox>,
+    /// The mention box opened by `@` or `#` in the draft (see `mention`).
+    pub mention_box: Option<mention::MentionBox>,
     /// What the emoji box remembers: "Frequently used" and the skin tone. Loaded once at start from
     /// the state file and saved after a pick or a tone change (`app::emoji_recents`).
     pub emoji_recents: emoji_recents::Recents,
@@ -329,6 +334,7 @@ impl App {
             size,
             clock_secs: 0,
             rooms: Vec::new(),
+            members: HashMap::new(),
             folders: Vec::new(),
             messages: HashMap::new(),
             history: HashMap::new(),
@@ -366,6 +372,7 @@ impl App {
             video: None,
             anim_ms: 0,
             emoji_box: None,
+            mention_box: None,
             emoji_recents: emoji_recents::Recents::default(),
             switcher: None,
             thread_list: None,

@@ -517,6 +517,24 @@ pub fn history_method(kind: RoomKind, private: bool) -> &'static str {
     }
 }
 
+/// The members endpoint of a room, by the same rule as `history_method`.
+pub fn members_method(kind: RoomKind, private: bool) -> &'static str {
+    if kind == RoomKind::DirectMessage {
+        "im.members"
+    } else if private {
+        "groups.members"
+    } else {
+        "channels.members"
+    }
+}
+
+/// Members asked for per page.
+const MEMBERS_PAGE: usize = 100;
+
+/// The most members read for one room, whatever the server says it has: a bound on the memory and
+/// on the requests (`MAX_MEMBERS / MEMBERS_PAGE` at most).
+pub const MAX_MEMBERS: usize = 2_000;
+
 /// An authenticated client for one server. Cheap to clone. It is the only holder of the token.
 #[derive(Clone)]
 pub struct Client {
@@ -966,6 +984,41 @@ impl Client {
         let request = self.http.post(self.endpoint("chat.readThread")).json(&body);
         let _: serde::de::IgnoredAny = read_json(request, ApiError::Rejected).await?;
         Ok(())
+    }
+
+    /// The members of `room`, up to `MAX_MEMBERS`, with `GET channels.members` (or the group or
+    /// direct-message one, see `members_method`): pages of `MEMBERS_PAGE` by `offset` until a page
+    /// is empty, the reported total is reached or the limit is. Only the room id and the paging
+    /// numbers are sent. An error on any page is the error of the call and no partial list is
+    /// returned, so a failure never looks like a small room.
+    pub async fn room_members(
+        &self,
+        room: &RoomId,
+        kind: RoomKind,
+        private: bool,
+    ) -> Result<Vec<crate::data::Member>, ApiError> {
+        let method = members_method(kind, private);
+        let mut members = Vec::new();
+        let mut offset = 0usize;
+        while offset < MAX_MEMBERS {
+            let query = vec![
+                ("roomId", room.0.clone()),
+                ("count", MEMBERS_PAGE.to_string()),
+                ("offset", offset.to_string()),
+            ];
+            let page: wire::MembersResp = self.get_json(method, &query).await?;
+            if page.members.is_empty() {
+                break;
+            }
+            // Advance by what the server sent, so an entry the mapping skips cannot loop.
+            offset += page.members.len();
+            members.extend(map::members(&page));
+            if page.total.is_some_and(|total| offset as u64 >= total) {
+                break;
+            }
+        }
+        members.truncate(MAX_MEMBERS);
+        Ok(members)
     }
 
     /// The server's custom emojis with `GET emoji-custom.list`: one request for the whole list. Any
@@ -1834,6 +1887,171 @@ mod tests {
             .await
             .expect_err("a non-2xx status fails");
         (edit, delete)
+    }
+
+    /// The members a mock page holds: `n` entries named `user<from>`, `user<from + 1>` ...
+    fn members_page(from: usize, n: usize, total: usize) -> String {
+        let members: Vec<String> = (from..from + n)
+            .map(|i| {
+                format!("{{\"_id\":\"id{i}\",\"username\":\"user{i}\",\"name\":\"Name {i}\",\"status\":\"online\"}}")
+            })
+            .collect();
+        format!(
+            "{{\"members\":[{}],\"count\":{n},\"offset\":{from},\"total\":{total},\"success\":true}}",
+            members.join(",")
+        )
+    }
+
+    async fn mount_members_page(server: &MockServer, endpoint: &str, offset: usize, body: String) {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/v1/{endpoint}")))
+            .and(header("X-User-Id", USER))
+            .and(header("X-Auth-Token", TOKEN))
+            .and(query_param("roomId", "r1"))
+            .and(query_param("count", "100"))
+            .and(query_param("offset", offset.to_string()))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(body, "application/json"))
+            .mount(server)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn the_member_list_uses_the_endpoint_of_the_room_kind() {
+        for (kind, private, endpoint) in [
+            (RoomKind::Channel, false, "channels.members"),
+            (RoomKind::PrivateGroup, true, "groups.members"),
+            (RoomKind::Discussion, true, "groups.members"),
+            (RoomKind::Team, false, "channels.members"),
+            (RoomKind::DirectMessage, false, "im.members"),
+        ] {
+            let server = MockServer::start().await;
+            mount_members_page(&server, endpoint, 0, members_page(0, 2, 2)).await;
+            let list = client_for(&server)
+                .room_members(&RoomId("r1".to_string()), kind, private)
+                .await
+                .expect("the list loads");
+            assert_eq!(list.len(), 2, "{endpoint}");
+            assert_eq!(list[0].username, "user0");
+            assert_eq!(list[0].name.as_deref(), Some("Name 0"));
+        }
+    }
+
+    #[tokio::test]
+    async fn the_member_list_reads_every_page_up_to_the_total() {
+        let server = MockServer::start().await;
+        mount_members_page(&server, "channels.members", 0, members_page(0, 100, 130)).await;
+        mount_members_page(&server, "channels.members", 100, members_page(100, 30, 130)).await;
+        let list = client_for(&server)
+            .room_members(&RoomId("r1".to_string()), RoomKind::Channel, false)
+            .await
+            .expect("both pages load");
+        assert_eq!(list.len(), 130);
+        assert_eq!(list[129].username, "user129");
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 2, "no request past the total");
+        // Nothing but the room and the paging numbers is sent.
+        for request in &requests {
+            let keys: Vec<String> = request
+                .url
+                .query_pairs()
+                .map(|(k, _)| k.to_string())
+                .collect();
+            assert_eq!(keys, ["roomId", "count", "offset"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_member_list_is_bounded_whatever_the_server_says() {
+        let server = MockServer::start().await;
+        // A server that claims a million members and keeps sending full pages.
+        for page in 0..(MAX_MEMBERS / 100 + 5) {
+            mount_members_page(
+                &server,
+                "channels.members",
+                page * 100,
+                members_page(page * 100, 100, 1_000_000),
+            )
+            .await;
+        }
+        let list = client_for(&server)
+            .room_members(&RoomId("r1".to_string()), RoomKind::Channel, false)
+            .await
+            .expect("loads up to the limit");
+        assert_eq!(list.len(), MAX_MEMBERS);
+        let requests = server.received_requests().await.unwrap().len();
+        assert_eq!(requests, MAX_MEMBERS / 100, "no request past the limit");
+    }
+
+    #[tokio::test]
+    async fn an_empty_room_a_skipped_entry_and_an_error() {
+        // An empty room.
+        let server = MockServer::start().await;
+        mount_members_page(&server, "channels.members", 0, members_page(0, 0, 0)).await;
+        let client = client_for(&server);
+        let room = RoomId("r1".to_string());
+        let list = client
+            .room_members(&room, RoomKind::Channel, false)
+            .await
+            .expect("an empty list");
+        assert!(list.is_empty());
+        // An entry with no username is skipped and does not stop the page; a name that is not a
+        // string is no name.
+        let server = MockServer::start().await;
+        let body = r#"{"members":[{"name":"No Username"},{"username":"bob","name":7},{"username":""},{"username":"carol","name":""}],"total":4,"success":true}"#;
+        mount_members_page(&server, "channels.members", 0, body.to_string()).await;
+        let list = client_for(&server)
+            .room_members(&room, RoomKind::Channel, false)
+            .await
+            .expect("loads");
+        let got: Vec<(&str, Option<&str>)> = list
+            .iter()
+            .map(|m| (m.username.as_str(), m.name.as_deref()))
+            .collect();
+        assert_eq!(got, [("bob", None), ("carol", None)]);
+        // A refusal is an error, not a short list.
+        for (status, want) in [
+            (401, ApiError::Unauthorized),
+            (403, ApiError::Forbidden),
+            (503, ApiError::Server(503)),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/api/v1/channels.members"))
+                .respond_with(ResponseTemplate::new(status).set_body_raw("{}", "application/json"))
+                .mount(&server)
+                .await;
+            let error = client_for(&server)
+                .room_members(&room, RoomKind::Channel, false)
+                .await
+                .expect_err("refused");
+            assert_eq!(error, want, "status {status}");
+        }
+        // The server's own refusal shape (HTTP 400 with `success: false`) is an error too.
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/channels.members"))
+            .respond_with(ResponseTemplate::new(400).set_body_raw(
+                r#"{"success":false,"error":"x","errorType":"error-room-not-found"}"#,
+                "application/json",
+            ))
+            .mount(&server)
+            .await;
+        let error = client_for(&server)
+            .room_members(&room, RoomKind::Channel, false)
+            .await
+            .expect_err("rejected");
+        assert_eq!(error, ApiError::BadResponse);
+        // The error text holds nothing of the room.
+        assert!(!format!("{error:?}{error}").contains("r1"));
+    }
+
+    #[test]
+    fn a_member_prints_nothing_of_itself() {
+        let member = crate::data::Member {
+            username: "SENTINEL-user".to_string(),
+            name: Some("SENTINEL-name".to_string()),
+        };
+        assert!(!format!("{member:?}").contains("SENTINEL"));
     }
 
     #[tokio::test]

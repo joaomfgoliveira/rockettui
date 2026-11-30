@@ -969,6 +969,88 @@ fn fullscreen_video_notices_and_overlay_carry_no_server_text() {
     );
 }
 
+/// The mention box: a member's username and real name, a room's name and what the user typed in
+/// the search appear in no `Debug` of the member list, its actions and effect, the box, its view or
+/// its entries, and a failed request says nothing.
+#[test]
+fn mention_autocomplete_carries_no_names() {
+    use crate::app::mention::{self, RoomMembers, Sigil};
+    use crate::data::Member;
+    let mut app = crate::test_util::app_80x24();
+    let room = app.rooms[0].id.clone();
+    app.current_room = Some(room.clone());
+    app.rooms[0].name = BODY.to_string();
+    let members = vec![
+        Member {
+            username: BODY.to_string(),
+            name: Some(BODY.to_string()),
+        },
+        Member {
+            username: "bob".to_string(),
+            name: Some(format!("{BODY} Dias")),
+        },
+    ];
+    no_sentinel("Member", &format!("{:?}", members[0]));
+    no_sentinel(
+        "Action::MembersLoaded",
+        &format!(
+            "{:?}",
+            Action::MembersLoaded {
+                room: room.clone(),
+                members: members.clone(),
+            }
+        ),
+    );
+    no_sentinel(
+        "Action::MembersFailed",
+        &format!("{:?}", Action::MembersFailed { room: room.clone() }),
+    );
+    no_sentinel(
+        "Effect::LoadMembers",
+        &format!(
+            "{:?}",
+            crate::effect::Effect::LoadMembers {
+                room: room.clone(),
+                kind: app.rooms[0].kind,
+                private: false,
+            }
+        ),
+    );
+    app.members.insert(
+        room.clone(),
+        RoomMembers {
+            list: Some(members),
+            ..RoomMembers::default()
+        },
+    );
+    no_sentinel("RoomMembers", &format!("{:?}", app.members[&room]));
+    // The box, with a search made of the sentinel, its view and its entries, for both kinds.
+    app.mode = crate::app::Mode::Insert;
+    app.focus = crate::app::Focus::Input;
+    for (sigil, key) in [(Sigil::At, "@"), (Sigil::Hash, "#")] {
+        app.mention_box = None;
+        app.input.take();
+        press(&mut app, key);
+        assert_eq!(app.mention_box.as_ref().map(|b| b.sigil), Some(sigil));
+        for c in BODY.chars().filter(|c| c.is_alphanumeric()) {
+            press(&mut app, &c.to_string());
+        }
+        no_sentinel("MentionBox", &format!("{:?}", app.mention_box));
+        no_sentinel("View", &format!("{:?}", mention::view(&app)));
+        no_sentinel(
+            "Entries",
+            &format!("{:?}", mention::candidates(&app, sigil, "")),
+        );
+    }
+    // A refused member list leaves no notice and no name anywhere.
+    update(&mut app, Action::MembersFailed { room: room.clone() });
+    assert!(app.status_msg.is_none());
+    no_sentinel(
+        "RoomMembers after a failure",
+        &format!("{:?}", app.members[&room]),
+    );
+}
+
 /// A fake `ffmpeg` that writes the sentinel to both its streams and then fails: the poster
 /// failure that comes back, in every form it can be printed, shows nothing of it.
 #[tokio::test]

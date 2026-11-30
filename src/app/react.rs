@@ -1033,11 +1033,7 @@ fn is_name_char(c: char) -> bool {
 /// character before it is not a letter, a digit or another colon, and it is not inside inline code
 /// or a fenced block (an odd number of backticks before it).
 pub fn colon_starts_shortcode(before: &str) -> bool {
-    let after_word = before
-        .chars()
-        .next_back()
-        .is_some_and(|c| c.is_alphanumeric() || c == ':');
-    !after_word && before.matches('`').count().is_multiple_of(2)
+    crate::app::mention::starts_token(before, ':')
 }
 
 /// A colon was just typed into the draft: open the box to put an emoji in its place when the colon

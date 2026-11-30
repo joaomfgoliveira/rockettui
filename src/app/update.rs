@@ -7,8 +7,8 @@ use crate::app::emoji::EmojiView;
 use crate::app::input_buf::InputBuffer;
 use crate::app::{
     App, ConnState, Focus, LOCAL_AUTHOR, MAX_CMDLINE, Mode, attachments, channels, command, edit,
-    emoji, follow, help, history, image_view, jump, open, react, reactions, read, realtime,
-    results, search, send, sidebar, switcher, thread, thread_list, video,
+    emoji, follow, help, history, image_view, jump, mention, open, react, reactions, read,
+    realtime, results, search, send, sidebar, switcher, thread, thread_list, video,
 };
 use crate::input::key::normalize;
 use crate::input::matcher::{MAX_COUNT, Outcome};
@@ -24,6 +24,7 @@ pub fn update(app: &mut App, action: Action) {
     channels::close_if_stale(app);
     image_view::close_if_stale(app);
     react::close_if_stale(app);
+    mention::close_if_stale(app);
     switcher::refresh(app);
     // Whatever the action changed, the room on screen may now name a custom emoji not seen yet.
     emoji::request_images(app);
@@ -56,6 +57,11 @@ fn reduce(app: &mut App, action: Action) {
             // An open reaction picker takes every key, so letters are the search (see `app::react`).
             if app.emoji_box.is_some() {
                 react::key(app, chord);
+                return;
+            }
+            // An open mention box takes every key too (see `app::mention`).
+            if app.mention_box.is_some() {
+                mention::key(app, chord);
                 return;
             }
             // An open channel picker takes every key (see `app::channels`).
@@ -118,6 +124,7 @@ fn reduce(app: &mut App, action: Action) {
                 || app.context
                 || app.reactions_popup.is_some()
                 || app.emoji_box.is_some()
+                || app.mention_box.is_some()
                 || app.switcher.is_some()
                 || app.channel_picker.is_some()
                 || app.image_view.is_some()
@@ -293,6 +300,8 @@ fn reduce(app: &mut App, action: Action) {
         Action::Clock(secs) => {
             app.clock_secs = secs;
         }
+        Action::MembersLoaded { room, members } => mention::on_members_loaded(app, room, members),
+        Action::MembersFailed { room } => mention::on_members_failed(app, room),
         Action::MoveDown
         | Action::MoveUp
         | Action::MoveLeft
@@ -370,8 +379,13 @@ fn reduce(app: &mut App, action: Action) {
             Mode::Insert => {
                 let mut inserted = false;
                 edit_input(app, |input, _| inserted = input.insert_char(c));
-                if c == ':' && inserted {
-                    react::open_insert(app);
+                if inserted {
+                    match c {
+                        ':' => react::open_insert(app),
+                        '@' => mention::open_insert(app, mention::Sigil::At),
+                        '#' => mention::open_insert(app, mention::Sigil::Hash),
+                        _ => {}
+                    }
                 }
             }
             Mode::Normal => {}
@@ -457,6 +471,7 @@ fn reduce(app: &mut App, action: Action) {
         // A paste is one insert and never a submit (T-01-22).
         Action::Paste(text) if app.search_prompt.is_some() => search::prompt_paste(app, &text),
         Action::Paste(text) if app.emoji_box.is_some() => react::paste(app, &text),
+        Action::Paste(text) if app.mention_box.is_some() => mention::paste(app, &text),
         Action::Paste(text) if app.switcher.is_some() => switcher::paste(app, &text),
         Action::Paste(text) if app.thread_list.is_some() => thread_list::paste(app, &text),
         Action::Paste(text) => match app.mode {

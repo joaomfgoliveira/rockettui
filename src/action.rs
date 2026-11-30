@@ -301,6 +301,15 @@ pub enum Action {
         follow: bool,
         error: crate::api::ApiError,
     },
+    /// The members of a room arrived (`Effect::LoadMembers`). Private: the names are never printed.
+    MembersLoaded {
+        room: RoomId,
+        members: Vec<crate::data::Member>,
+    },
+    /// The members of a room could not be had; the mention box offers the people of the history.
+    MembersFailed {
+        room: RoomId,
+    },
     /// The server's custom emojis arrived (`Effect::LoadCustomEmojis`).
     CustomEmojisLoaded(Vec<crate::data::CustomEmoji>),
     /// The custom emojis could not be fetched; the picker goes on without them.
@@ -622,6 +631,10 @@ impl std::fmt::Debug for Action {
                 write!(f, "DeleteFailed({room:?}, {id}, {error:?})")
             }
             Action::ReactFailed { error } => write!(f, "ReactFailed({error:?})"),
+            Action::MembersLoaded { room, members } => {
+                write!(f, "MembersLoaded({room:?}, <{}>)", members.len())
+            }
+            Action::MembersFailed { room } => write!(f, "MembersFailed({room:?})"),
             Action::CustomEmojisLoaded(list) => write!(f, "CustomEmojisLoaded(<{}>)", list.len()),
             Action::CustomEmojisFailed => write!(f, "CustomEmojisFailed"),
             Action::RecentsLoaded(recents) => write!(f, "RecentsLoaded({recents:?})"),

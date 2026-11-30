@@ -353,6 +353,20 @@ pub struct Reaction {
     pub users: Vec<String>,
 }
 
+/// A member of a room, for the mention box: the username and the real name when the server has one.
+/// Untrusted text: sanitize before drawing. Never printed: the `Debug` shows nothing of it.
+#[derive(Clone, Default, PartialEq)]
+pub struct Member {
+    pub username: String,
+    pub name: Option<String>,
+}
+
+impl std::fmt::Debug for Member {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Member")
+    }
+}
+
 /// A custom emoji of the server: its name (no colons) and the other names it answers to. Untrusted
 /// text: sanitize before drawing. Never printed: the `Debug` shows only how many aliases it has.
 #[derive(Clone, Default, PartialEq)]
