@@ -442,6 +442,26 @@ fn refs(
 /// The custom emojis of an `emoji-custom.list` answer, in server order. An entry without a usable
 /// name (absent, not a string, empty or with a colon) is skipped, and so is anything in `aliases`
 /// that is not a usable name; an entry with a bad `aliases` simply has none.
+/// The members of one page: an entry with no username is skipped. The real name is kept only when
+/// it is a non-empty string.
+pub fn members(resp: &crate::api::wire::MembersResp) -> Vec<crate::data::Member> {
+    resp.members
+        .iter()
+        .filter_map(|entry| {
+            let username = entry.get("username")?.as_str().filter(|u| !u.is_empty())?;
+            let name = entry
+                .get("name")
+                .and_then(|n| n.as_str())
+                .filter(|n| !n.is_empty())
+                .map(str::to_string);
+            Some(crate::data::Member {
+                username: username.to_string(),
+                name,
+            })
+        })
+        .collect()
+}
+
 pub fn custom_emojis(resp: crate::api::wire::CustomEmojiResp) -> Vec<CustomEmoji> {
     let usable = |text: &str| !text.is_empty() && !text.contains(':');
     resp.emojis

@@ -270,7 +270,8 @@ mod tests {
     fn a_mention_in_the_draft_is_highlighted_and_the_text_is_unchanged() {
         let mut app = app_80x24();
         app.own_username = Some("me".to_string());
-        press(&mut app, "<C-w>jihi @bob and @me see #dev");
+        // A space after the last name ends it, as the mention box would otherwise still be open.
+        press(&mut app, "<C-w>jihi @bob and @me see #dev<Space>");
         let t = app.theme.clone();
         let cells = draft_fgs(&app, 80);
         let at = |needle: &str| {
@@ -295,7 +296,7 @@ mod tests {
         assert_eq!(cells[chan].1, t.messages_channel.fg.unwrap());
         // The plain words keep the draft style, and the buffer holds exactly what was typed.
         assert_eq!(cells[0].1, Color::Reset);
-        assert_eq!(app.input.text(), "hi @bob and @me see #dev");
+        assert_eq!(app.input.text(), "hi @bob and @me see #dev ");
     }
 
     #[test]
@@ -313,7 +314,7 @@ mod tests {
     fn a_mention_wrapped_in_the_draft_is_highlighted_on_both_rows() {
         let mut app = app_80x24();
         let name = "x".repeat(90);
-        press(&mut app, &format!("<C-w>jihi @{name}"));
+        press(&mut app, &format!("<C-w>jihi @{name}<Space>"));
         let t = app.theme.clone();
         let buffer = render_buffer(&app, 80, 24);
         let area = input_area(&app);
@@ -323,7 +324,7 @@ mod tests {
             .filter(|&y| (area.x + 1..area.right() - 1).any(|x| buffer[(x, y)].fg == mention))
             .count();
         assert!(rows_with_mention >= 2, "{rows_with_mention}");
-        assert_eq!(app.input.text(), format!("hi @{name}"));
+        assert_eq!(app.input.text(), format!("hi @{name} "));
     }
 
     // ---- custom emojis in the draft (draft-emoji) ----

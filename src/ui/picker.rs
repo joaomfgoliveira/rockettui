@@ -64,8 +64,24 @@ fn panel(app: &App, areas: &Areas) -> (Rect, Rect) {
             areas.messages.width,
         )
     };
+    place(areas, bottom, x, width, MAX_INNER_HEIGHT)
+}
+
+/// The panel of a box that ends at the top edge of the live input bar (the thread's own bar when
+/// that is the live one), with that bar's x and width, so the draft stays visible. `max_inner` is
+/// the most rows of text it has, borders excluded; it is the most that fits when the screen is
+/// short, and the same whatever the list holds.
+pub(crate) fn above_live_bar(app: &App, areas: &Areas, max_inner: u16) -> (Rect, Rect) {
+    let bar = match areas.thread_input {
+        Some(bar) if app.thread_bar_is_live() => bar,
+        _ => areas.input,
+    };
+    place(areas, bar.y, bar.x, bar.width, max_inner)
+}
+
+fn place(areas: &Areas, bottom: u16, x: u16, width: u16, max_inner: u16) -> (Rect, Rect) {
     let available = bottom.saturating_sub(areas.messages.y);
-    let inner_height = MAX_INNER_HEIGHT.min(available.saturating_sub(2));
+    let inner_height = max_inner.min(available.saturating_sub(2));
     let height = inner_height + 2;
     let area = Rect {
         x,

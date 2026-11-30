@@ -1,0 +1,11 @@
+---
+source: src/ui/mention_box.rs
+expression: screen
+---
+┌ Rooms ───────────────────┐┌ Mention ─┐
+│  Unread                  ││@b        │
+│> * #general              │└──────────┘
+│  * &dev-team             │┏ Input ━━━┓
+│  * @alice                │┃@         ┃
+└──────────────────────────┘┗━━━━━━━━━━┛
+ INSERT  general

@@ -11,6 +11,7 @@ pub mod image_view;
 pub mod input;
 pub mod layout;
 pub mod mention;
+pub mod mention_box;
 pub mod messages;
 pub mod palette;
 pub mod picker;
@@ -72,6 +73,7 @@ pub fn view(frame: &mut Frame, app: &App) {
     context::render(frame, &areas, app);
     reactions::render(frame, &areas, app);
     picker::render(frame, &areas, app);
+    mention_box::render(frame, &areas, app);
     switcher::render(frame, &areas, app);
     channels::render(frame, &areas, app);
     image_view::render(frame, app);

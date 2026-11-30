@@ -338,6 +338,16 @@ pub struct WireEmojis {
     pub update: Vec<serde_json::Value>,
 }
 
+/// One page of `channels.members`, `groups.members` or `im.members`. The members stay raw so an
+/// entry of another shape is skipped by the mapping instead of failing the page.
+#[derive(Deserialize)]
+pub struct MembersResp {
+    #[serde(default)]
+    pub members: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub total: Option<u64>,
+}
+
 /// An uploaded file of a message: its name, and the id and media type the server stores. Untrusted
 /// text, never printed.
 #[derive(Deserialize)]

@@ -11,9 +11,9 @@ expression: out
 ┃  ▾ Work (1)              ┃│gr                 show who reacted to the message│
 ┃      ~design-review      ┃│:                  start a : command              │
 ┃      +platform           ┃│<C-k>              switch to another room by name │
-┃  ▾ People (1)            ┃│a                  type a message (: for emoji)   │
-┃  Recent                  ┃│i                  type a message (: for emoji)   │
-┃    #random               ┃│o                  type a message (: for emoji)   │
+┃  ▾ People (1)            ┃│a                  type a message (: @ # complete)│
+┃  Recent                  ┃│i                  type a message (: @ # complete)│
+┃    #random               ┃│o                  type a message (: @ # complete)│
 ┃    &secrets [e2e]        ┃│gV                 watch the video of the message │
 ┃    #quiet                ┃│                                                  │
 ┃                          ┃│Insert mode                                       │

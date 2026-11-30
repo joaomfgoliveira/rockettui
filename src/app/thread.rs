@@ -2305,6 +2305,27 @@ mod tests {
     }
 
     #[test]
+    fn a_sigil_opens_the_mention_box_in_the_panes_bar_and_while_editing() {
+        let mut app = own_pane();
+        press(&mut app, "i");
+        assert_eq!(app.input_target, InputTarget::thread("p-1".to_string()));
+        press(&mut app, "#");
+        assert!(app.mention_box.is_some());
+        press(&mut app, "<CR>");
+        assert!(app.input.text().starts_with('#'));
+        assert!(app.input.text().len() > 1, "a room was inserted");
+        press(&mut app, "<Esc>");
+
+        let mut app = own_pane();
+        press(&mut app, "e");
+        press(&mut app, "<Space>@");
+        assert!(app.mention_box.is_some());
+        press(&mut app, "<CR>");
+        assert!(app.input.text().starts_with("body of r-2 @"));
+        assert!(app.mention_box.is_none());
+    }
+
+    #[test]
     fn a_colon_opens_the_emoji_box_in_the_panes_bar_and_while_editing() {
         let mut app = own_pane();
         press(&mut app, "i");

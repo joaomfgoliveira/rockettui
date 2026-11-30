@@ -260,6 +260,8 @@ pub fn name_of(action: &Action) -> Option<&'static str> {
         | Action::DeleteDone { .. }
         | Action::DeleteFailed { .. }
         | Action::ReactFailed { .. }
+        | Action::MembersLoaded { .. }
+        | Action::MembersFailed { .. }
         | Action::CustomEmojisLoaded(_)
         | Action::CustomEmojisFailed
         | Action::RecentsLoaded(_)
@@ -352,6 +354,13 @@ mod tests {
             },
             Action::ReactFailed {
                 error: crate::api::ApiError::Rejected,
+            },
+            Action::MembersLoaded {
+                room: crate::data::RoomId(String::new()),
+                members: Vec::new(),
+            },
+            Action::MembersFailed {
+                room: crate::data::RoomId(String::new()),
             },
             Action::CustomEmojisLoaded(Vec::new()),
             Action::CustomEmojisFailed,
