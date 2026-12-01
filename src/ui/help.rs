@@ -13,10 +13,6 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use unicode_width::UnicodeWidthStr;
 
-/// The columns an example is laid out in, whatever the overlay's width: it never wraps, so an
-/// example is drawn in as many rows as it is typed in, and a narrow overlay clips it on the right.
-const EXAMPLE_WIDTH: usize = 40;
-
 /// Draw the overlay over `area` when `app.help` is set.
 pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     let Some(offset) = app.help else {
@@ -82,8 +78,12 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
                 )];
                 // Row `line` of the drawn example; an example that draws in fewer rows than it
                 // is typed in (a fenced block) has nothing beside its later lines.
-                let drawn =
-                    crate::ui::wrap::markdown_rows(source, EXAMPLE_WIDTH, theme.help_desc, theme);
+                let drawn = crate::ui::wrap::markdown_rows(
+                    source,
+                    help::EXAMPLE_WIDTH,
+                    theme.help_desc,
+                    theme,
+                );
                 if let Some(row) = drawn.into_iter().nth(*line) {
                     spans.extend(row);
                 }
@@ -342,17 +342,77 @@ mod tests {
     }
 
     #[test]
-    fn an_example_never_draws_in_more_rows_than_it_is_typed_in() {
-        // The overlay lays every example out at one fixed width, so this holds at any size of it.
+    fn an_example_gets_a_row_for_each_typed_and_each_drawn_line() {
+        let lines = crate::app::help::build(&crate::input::keymap::default_keymap());
         let theme = crate::config::Theme::default();
+        let count = |source: &str| {
+            lines
+                .iter()
+                .filter(|l| matches!(l, crate::app::help::HelpLine::Markdown { source: s, .. } if *s == source))
+                .count()
+        };
         for source in crate::app::help::MARKDOWN_EXAMPLES {
-            let rows = crate::ui::wrap::markdown_rows(
+            let typed = source.lines().count();
+            let drawn = crate::ui::wrap::markdown_rows(
                 source,
-                super::EXAMPLE_WIDTH,
+                crate::app::help::EXAMPLE_WIDTH,
                 theme.help_desc,
                 &theme,
-            );
-            assert!(rows.len() <= source.lines().count(), "{source:?}");
+            )
+            .len();
+            assert_eq!(count(source), typed.max(drawn), "{source:?}");
         }
+        // The table is typed on three lines and drawn on five.
+        let table = crate::app::help::MARKDOWN_EXAMPLES
+            .iter()
+            .find(|s| s.starts_with("| Item"))
+            .expect("the table example");
+        assert_eq!(table.lines().count(), 3);
+        assert_eq!(count(table), 5);
+    }
+
+    #[test]
+    fn the_table_example_is_drawn_as_a_box_in_the_theme() {
+        use ratatui::style::Modifier;
+        let mut app = app_with_config(
+            config_from_theme("[messages.table_header]\nfg = 5\n[messages.table_border]\nfg = 6\n"),
+            80,
+            24,
+        );
+        scrolled_to(&mut app, "| Item | Qty |\n|:-----|----:|\n| apple | 3 |");
+        let out = render_to_string(&app, 80, 24);
+        let rows: Vec<&str> = out.lines().collect();
+        let y = rows
+            .iter()
+            .position(|l| l.contains("\u{2502}| Item | Qty |"))
+            .expect("the typed header");
+        // The three typed lines sit beside the five rows of the box.
+        assert!(rows[y].contains('\u{250c}'), "{}", rows[y]);
+        assert!(
+            rows[y + 1].contains("|:-----|----:|") && rows[y + 1].contains("Item"),
+            "{}",
+            rows[y + 1]
+        );
+        assert!(
+            rows[y + 2].contains("| apple | 3 |") && rows[y + 2].contains('\u{251c}'),
+            "{}",
+            rows[y + 2]
+        );
+        assert!(
+            rows[y + 3].contains("apple") && rows[y + 3].contains('3'),
+            "{}",
+            rows[y + 3]
+        );
+        assert!(rows[y + 4].contains('\u{2514}'), "{}", rows[y + 4]);
+        // The drawn header uses the themed colour and stays bold; the box lines use theirs.
+        let buffer = render_buffer(&app, 80, 24);
+        let header: Vec<char> = rows[y + 1].chars().collect();
+        let item = header.iter().rposition(|&c| c == 'I').unwrap();
+        let cell = &buffer[(item as u16, (y + 1) as u16)];
+        assert_eq!(cell.fg, Color::Indexed(5));
+        assert!(cell.modifier.contains(Modifier::BOLD));
+        let top: Vec<char> = rows[y].chars().collect();
+        let corner = top.iter().rposition(|&c| c == '\u{250c}').unwrap();
+        assert_eq!(buffer[(corner as u16, y as u16)].fg, Color::Indexed(6));
     }
 }

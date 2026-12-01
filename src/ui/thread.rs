@@ -340,6 +340,36 @@ mod tests {
     }
 
     #[test]
+    fn a_table_in_a_thread_reply_is_drawn_in_the_thread_pane() {
+        let mut app = app_with_thread(160, 24);
+        let thread = app.thread.as_mut().expect("thread");
+        let reply = thread
+            .messages
+            .iter_mut()
+            .find(|m| m.id == "2")
+            .expect("reply");
+        reply.body = "| QQQQ | WWWW |\n|---|---|\n| ZZZZ | VVVV |".to_string();
+        let buffer = render_buffer(&app, 160, 24);
+        let pane: Vec<(u16, u16)> = (80..160)
+            .flat_map(|x| (0..24).map(move |y| (x, y)))
+            .collect();
+        let count = |c: &str| {
+            pane.iter()
+                .filter(|&&(x, y)| buffer[(x, y)].symbol() == c)
+                .count()
+        };
+        assert_eq!(count("|"), 0, "the table syntax is not drawn");
+        assert_eq!((count("Q"), count("Z")), (4, 4));
+        let bold = |c: &str| {
+            pane.iter()
+                .filter(|&&(x, y)| buffer[(x, y)].symbol() == c)
+                .all(|&(x, y)| buffer[(x, y)].modifier.contains(Modifier::BOLD))
+        };
+        assert!(bold("Q"), "the header is bold");
+        assert!(!bold("Z"), "a row is not");
+    }
+
+    #[test]
     fn the_room_draft_and_the_thread_draft_show_at_once() {
         let mut app = app_with_thread(160, 24);
         app.focus = Focus::Messages;

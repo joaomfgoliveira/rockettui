@@ -450,7 +450,7 @@ struct TextLook {
     custom_emoji: ratatui::style::Style,
     mentions: [ratatui::style::Style; 4],
     markdown: [ratatui::style::Style; 5],
-    blocks: [ratatui::style::Style; 5],
+    blocks: [ratatui::style::Style; 7],
     bullet: String,
     quote: String,
 }
@@ -480,6 +480,8 @@ impl TextLook {
                 theme.messages_code_block,
                 theme.messages_rule,
                 theme.messages_list_marker,
+                theme.messages_table_header,
+                theme.messages_table_border,
             ],
             bullet: theme.markers.bullet.clone(),
             quote: theme.markers.quote.clone(),
@@ -513,6 +515,8 @@ impl TextLook {
                     theme.messages_code_block,
                     theme.messages_rule,
                     theme.messages_list_marker,
+                    theme.messages_table_header,
+                    theme.messages_table_border,
                 ]
             && self.bullet == theme.markers.bullet
             && self.quote == theme.markers.quote
@@ -584,6 +588,141 @@ fn compute_text_rows(
     rows
 }
 
+/// What the layout of a table reads besides its cells.
+struct TableSpec<'a> {
+    refs: Option<&'a crate::data::Refs>,
+    own: Option<&'a str>,
+    theme: &'a crate::config::Theme,
+    width: usize,
+    body_style: ratatui::style::Style,
+    query: Option<&'a str>,
+}
+
+/// The rows of a table, in a box (`ui::table`): a top border, the header in the header style, a line
+/// under it, the rows and a bottom border, in columns that are as wide as their widest cell and
+/// shrink to fit `spec.width`. The columns are the header's cells; a row with more cells loses the
+/// extra ones and one with fewer leaves the rest empty. Every cell goes through the inline pipeline
+/// of a paragraph and wraps inside its column, so a row takes as many rows as its tallest cell.
+fn table_rows(
+    header: &[String],
+    aligns: &[crate::ui::blocks::Align],
+    body: &[Vec<String>],
+    spec: &TableSpec,
+    inside: &mut bool,
+) -> Vec<Vec<Span<'static>>> {
+    use crate::ui::markdown;
+    use crate::ui::table::{self, Line};
+    let columns = header.len();
+    // A cell as marked text: inline markdown and mentions are zero-width markers, as in a paragraph.
+    let prepare = |text: &str| -> String {
+        let parsed = markdown::scan_line(text);
+        let tokens = crate::ui::mention::tokens(text, spec.refs, spec.own);
+        markdown::mark(text, &parsed, &tokens).into_owned()
+    };
+    let head: Vec<String> = header.iter().map(|c| prepare(c)).collect();
+    let grid: Vec<Vec<String>> = body
+        .iter()
+        .map(|row| {
+            (0..columns)
+                .map(|j| row.get(j).map_or_else(String::new, |c| prepare(c)))
+                .collect()
+        })
+        .collect();
+    let drawn_width = |marked: &str| {
+        markdown::strip(marked, &mut markdown::Open::default())
+            .0
+            .width()
+    };
+    let natural: Vec<usize> = (0..columns)
+        .map(|j| {
+            std::iter::once(&head[j])
+                .chain(grid.iter().map(|row| &row[j]))
+                .map(|cell| drawn_width(cell))
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    let widths = table::column_widths(&natural, spec.width);
+    let border_style = spec.body_style.patch(spec.theme.messages_table_border);
+    let line = |kind: Line| vec![Span::styled(table::border(&widths, kind), border_style)];
+    let header_style = spec.body_style.patch(spec.theme.messages_table_header);
+    let mut rows = vec![line(Line::Top)];
+    rows.extend(cell_rows(
+        &head,
+        &widths,
+        aligns,
+        header_style,
+        spec,
+        inside,
+    ));
+    rows.push(line(Line::Middle));
+    for row in &grid {
+        rows.extend(cell_rows(
+            row,
+            &widths,
+            aligns,
+            spec.body_style,
+            spec,
+            inside,
+        ));
+    }
+    rows.push(line(Line::Bottom));
+    rows
+}
+
+/// The rows of one row of a table: each cell wrapped at its column and aligned in it, with a border
+/// and a blank on each side, the shorter cells padded with blanks, so every row is as wide as the
+/// box.
+fn cell_rows(
+    cells: &[String],
+    widths: &[usize],
+    aligns: &[crate::ui::blocks::Align],
+    style: ratatui::style::Style,
+    spec: &TableSpec,
+    inside: &mut bool,
+) -> Vec<Vec<Span<'static>>> {
+    use crate::ui::{markdown, table};
+    let border = Span::styled(
+        "\u{2502}",
+        spec.body_style.patch(spec.theme.messages_table_border),
+    );
+    let wrapped: Vec<Vec<String>> = cells
+        .iter()
+        .zip(widths)
+        .map(|(cell, &w)| wrap_clean(cell, w))
+        .collect();
+    let height = wrapped.iter().map(Vec::len).max().unwrap_or(1);
+    let mut opens = vec![markdown::Open::default(); cells.len()];
+    (0..height)
+        .map(|k| {
+            let mut out: Vec<Span<'static>> = vec![border.clone()];
+            for (j, &w) in widths.iter().enumerate() {
+                let (spans, text_width) = match wrapped[j].get(k) {
+                    Some(row) => {
+                        let (clean, marks) = markdown::strip(row, &mut opens[j]);
+                        let text_width = clean.width();
+                        let spans = highlight_row(clean, style, spec.query, spec.theme, &marks);
+                        let spans = crate::ui::emoji::expand(
+                            spans,
+                            spec.theme.messages_custom_emoji,
+                            inside,
+                        );
+                        (spans, text_width)
+                    }
+                    None => (Vec::new(), 0),
+                };
+                let align = aligns.get(j).copied().unwrap_or_default();
+                let (before, after) = table::padding(text_width, w, align);
+                out.push(Span::raw(" ".repeat(1 + before)));
+                out.extend(spans);
+                out.push(Span::raw(" ".repeat(after + 1)));
+                out.push(border.clone());
+            }
+            out
+        })
+        .collect()
+}
+
 /// The rows `text` is drawn as in a message of ordinary text, at `width` columns and over `base`:
 /// blocks, inline markdown and all, with no server mention list. For text that is built into the
 /// app, such as the help examples, so they are drawn by the layout a message uses.
@@ -618,7 +757,11 @@ fn message_block_rows(
 ) -> Vec<Vec<Span<'static>>> {
     use crate::ui::blocks::{self, Kind, Marker};
     let mut rows = Vec::new();
-    for line in blocks::parse(drawn) {
+    let lines = blocks::parse(drawn);
+    let mut at = 0;
+    while at < lines.len() {
+        let line = &lines[at];
+        at += 1;
         let content = &drawn[line.content.clone()];
         // The prefix of the first row, the prefix of the rows after it, and the style of the text.
         let (first, rest, style) = match &line.kind {
@@ -635,7 +778,36 @@ fn message_block_rows(
                 rows.extend(code_rows(content, width, style, query, theme));
                 continue;
             }
-            Kind::Paragraph => (Vec::new(), None, body_style),
+            // A table is drawn from all its lines together: the header, the delimiter row after it
+            // and the rows that follow.
+            Kind::Table(blocks::TableLine::Header) => {
+                let aligns = match lines.get(at).map(|l| &l.kind) {
+                    Some(Kind::Table(blocks::TableLine::Delimiter(aligns))) => aligns.clone(),
+                    _ => Vec::new(),
+                };
+                at += 1;
+                let mut body = Vec::new();
+                while let Some(l) = lines.get(at) {
+                    if !matches!(l.kind, Kind::Table(blocks::TableLine::Row)) {
+                        break;
+                    }
+                    body.push(blocks::cells(&drawn[l.content.clone()]).unwrap_or_default());
+                    at += 1;
+                }
+                let header = blocks::cells(content).unwrap_or_default();
+                let spec = TableSpec {
+                    refs,
+                    own,
+                    theme,
+                    width,
+                    body_style,
+                    query,
+                };
+                rows.extend(table_rows(&header, &aligns, &body, &spec, inside));
+                continue;
+            }
+            // A delimiter row or a row is always reached through its header; one that is not is text.
+            Kind::Paragraph | Kind::Table(_) => (Vec::new(), None, body_style),
             Kind::Heading => (Vec::new(), None, body_style.patch(theme.messages_heading)),
             // A bare `>` draws nothing, as in the web client: there is no empty row in a quote.
             Kind::Quote if content.is_empty() => continue,
@@ -3476,6 +3648,328 @@ mod tests {
         other.markers.quote = ">".to_string();
         assert_ne!(rows(&other), before, "the quote gutter");
         assert_eq!(rows(&base), before);
+    }
+
+    #[test]
+    fn the_table_header_and_border_styles_are_part_of_the_cached_rows_look() {
+        let none = HashMap::new();
+        let m = msg("alice", "| a | b |\n|---|---|\n| 1 | 2 |");
+        let base = Theme::default();
+        let before = rows_under(&m, 40, &base, None, None, &none);
+        assert_eq!(rows_under(&m, 40, &base, None, None, &none), before);
+        let red = Style::new().fg(Color::Red);
+        let header = Theme {
+            messages_table_header: red,
+            ..Theme::default()
+        };
+        let themed = rows_under(&m, 40, &header, None, None, &none);
+        assert_ne!(themed, before, "the header style changes the rows");
+        // (The first row is the top border; the header is the second, and `b` only appears there:
+        // `a` is in the author's name.)
+        assert_eq!(
+            style_of(&themed[1], "b").and_then(|s| s.fg),
+            Some(Color::Red)
+        );
+        let border = Theme {
+            messages_table_border: red,
+            ..Theme::default()
+        };
+        let themed = rows_under(&m, 40, &border, None, None, &none);
+        assert_ne!(themed, before, "the border style changes the rows");
+        assert_eq!(
+            style_of(&themed[0], "\u{250c}").and_then(|s| s.fg),
+            Some(Color::Red)
+        );
+        // And back: the cache does not keep the other theme's rows.
+        assert_eq!(rows_under(&m, 40, &base, None, None, &none), before);
+    }
+
+    // Tables.
+
+    /// The table of the web client comparison: alignments, styles, an escaped pipe, a short row and a
+    /// row with an extra cell.
+    const TABLE: &str = "| Name | Qty | Price |\n|:-----|:---:|------:|\n| apple | 3 | 1.50 |\n| *banana* | 12 | 0.25 |\n| `cherry` @bob | 100 | 10 |\n| pipe \\| inside | x | y |\n| short |\n| 1 | 2 | 3 | 4 |";
+
+    /// The lines of `body_lines`, without the blanks at their ends.
+    fn trimmed_lines(m: &Message, width: u16) -> Vec<String> {
+        body_lines(m, width)
+            .into_iter()
+            .map(|l| l.trim_end().to_string())
+            .collect()
+    }
+
+    /// A box line over columns of `widths`.
+    fn box_line(widths: &[usize], line: crate::ui::table::Line) -> String {
+        crate::ui::table::border(widths, line)
+    }
+
+    /// A row of the three-column table of `TABLE`: columns of 13, 3 and 5.
+    fn trow(a: &str, b: &str, c: &str) -> String {
+        format!("\u{2502} {a:<13} \u{2502} {b:^3} \u{2502} {c:>5} \u{2502}")
+    }
+
+    #[test]
+    fn a_table_is_drawn_in_a_box_with_aligned_columns() {
+        use crate::ui::table::Line::{Bottom, Middle, Top};
+        let m = msg("alice", TABLE);
+        let w = [13, 3, 5];
+        assert_eq!(
+            trimmed_lines(&m, 80),
+            vec![
+                box_line(&w, Top),
+                trow("Name", "Qty", "Price"),
+                box_line(&w, Middle),
+                trow("apple", "3", "1.50"),
+                trow("banana", "12", "0.25"),
+                trow("cherry @bob", "100", "10"),
+                trow("pipe | inside", "x", "y"),
+                trow("short", "", ""),
+                trow("1", "2", "3"),
+                box_line(&w, Bottom),
+            ]
+        );
+    }
+
+    #[test]
+    fn every_row_of_a_table_is_as_wide_as_its_box() {
+        let m = msg("alice", TABLE);
+        let lines = body_lines(&m, 80);
+        // 13 + 3 + 5 for the cells and 10 for the box.
+        assert!(lines.iter().all(|l| l.chars().count() == 31), "{lines:#?}");
+    }
+
+    #[test]
+    fn the_header_the_box_and_the_cells_have_their_own_styles() {
+        let theme = Theme::default();
+        let body = theme.messages_body;
+        let m = with_refs(TABLE, &["bob"], &[]);
+        let rows = body_rows_of(&m, 80);
+        // The first span of a row is the layout's two-column indent.
+        assert_eq!(
+            rows[0].spans[1].style,
+            body.patch(theme.messages_table_border)
+        );
+        assert_eq!(
+            rows[2].spans[1].style,
+            body.patch(theme.messages_table_border)
+        );
+        assert_eq!(
+            rows.last().unwrap().spans[1].style,
+            body.patch(theme.messages_table_border)
+        );
+        assert_eq!(
+            style_of(&rows[1], "\u{2502}"),
+            Some(body.patch(theme.messages_table_border))
+        );
+        assert_eq!(
+            style_of(&rows[1], "Name"),
+            Some(body.patch(theme.messages_table_header))
+        );
+        assert_eq!(
+            style_of(&rows[1], "Price"),
+            Some(body.patch(theme.messages_table_header))
+        );
+        assert_eq!(style_of(&rows[3], "apple"), Some(body));
+        assert_eq!(
+            style_of(&rows[4], "banana"),
+            Some(body.patch(theme.messages_bold))
+        );
+        assert_eq!(
+            style_of(&rows[5], "cherry"),
+            Some(body.patch(theme.messages_code))
+        );
+        assert_eq!(
+            style_of(&rows[5], "@bob"),
+            Some(body.patch(theme.messages_mention))
+        );
+    }
+
+    #[test]
+    fn extra_cells_are_dropped_and_missing_ones_are_empty() {
+        let m = msg("alice", TABLE);
+        let all = body_lines(&m, 80).join("\n");
+        assert!(!all.contains('4'), "the fourth cell is dropped: {all}");
+        assert!(trimmed_lines(&m, 80).contains(&trow("short", "", "")));
+    }
+
+    #[test]
+    fn a_table_without_rows_is_a_header_in_a_box() {
+        use crate::ui::table::Line::{Bottom, Middle, Top};
+        let m = msg("alice", "| a | b |\n|---|---|");
+        let w = [1, 1];
+        assert_eq!(
+            trimmed_lines(&m, 40),
+            vec![
+                box_line(&w, Top),
+                "\u{2502} a \u{2502} b \u{2502}".to_string(),
+                box_line(&w, Middle),
+                box_line(&w, Bottom)
+            ]
+        );
+    }
+
+    #[test]
+    fn what_is_not_a_table_is_drawn_as_written() {
+        let m = msg(
+            "alice",
+            "| no | delimiter |\n| a | b |\n\nno leading pipe | a | b |\n--|--|--\nx | y | z",
+        );
+        assert_eq!(
+            body_lines(&m, 60),
+            vec![
+                "| no | delimiter |",
+                "| a | b |",
+                "",
+                "no leading pipe | a | b |",
+                "--|--|--",
+                "x | y | z"
+            ]
+        );
+    }
+
+    #[test]
+    fn text_around_a_table_is_laid_out_as_before() {
+        use crate::ui::table::Line::{Bottom, Middle, Top};
+        let m = msg("alice", "before\n| a |\n|---|\n| 1 |\n\nafter");
+        let w = [1];
+        assert_eq!(
+            trimmed_lines(&m, 40),
+            vec![
+                "before".to_string(),
+                box_line(&w, Top),
+                "\u{2502} a \u{2502}".to_string(),
+                box_line(&w, Middle),
+                "\u{2502} 1 \u{2502}".to_string(),
+                box_line(&w, Bottom),
+                String::new(),
+                "after".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn a_table_that_fits_does_not_wrap_a_cell() {
+        let m = msg("alice", "| one | two |\n|---|---|\n| aaaa bbbb | cc |");
+        // A top border, the header, a line, one row and a bottom border.
+        assert_eq!(trimmed_lines(&m, 40).len(), 5);
+    }
+
+    const WIDE: &str = "| Column one | Column two | Column three | Column four |\n|---|---|---|---|\n| a fairly long sentence in the first column that goes on and on | another long sentence in the second column of this row | third | fourth with several more words to make the whole row very wide indeed |";
+
+    #[test]
+    fn a_table_too_wide_shrinks_its_columns_and_wraps_its_cells() {
+        let m = msg("alice", WIDE);
+        let lines = body_lines(&m, 100);
+        // No row is wider than the body (98 columns) and the table is taller than it was typed.
+        assert!(lines.iter().all(|l| l.chars().count() <= 98), "{lines:#?}");
+        assert!(lines.len() > 6, "{lines:#?}");
+        // The box is whole: borders at the top and bottom and a line under the header.
+        assert!(lines[0].starts_with('\u{250c}') && lines.last().unwrap().starts_with('\u{2514}'));
+        let middle = lines
+            .iter()
+            .position(|l| l.starts_with('\u{251c}'))
+            .expect("line under header");
+        assert!(middle >= 2, "the header wraps: {lines:#?}");
+        assert!(lines.len() - middle - 2 >= 2, "the row wraps: {lines:#?}");
+        // Every drawn row is as wide as the box.
+        assert!(
+            lines
+                .iter()
+                .all(|l| l.chars().count() == lines[0].chars().count()),
+            "{lines:#?}"
+        );
+        // The short column keeps its width: `third` is on one row.
+        assert!(lines.iter().any(|l| l.contains("third")), "{lines:#?}");
+        let all = lines.join(" ");
+        assert!(all.contains("indeed") && all.contains("column"), "{all}");
+    }
+
+    #[test]
+    fn the_cells_of_a_row_start_on_the_same_row() {
+        let m = msg(
+            "alice",
+            "| a | b |\n|---|---|\n| one two three four five six seven | x |",
+        );
+        let lines = trimmed_lines(&m, 24);
+        // The first row of the body holds both the start of the long cell and `x`.
+        let first = lines.iter().position(|l| l.contains("one")).expect("row");
+        assert!(lines[first].contains(" x "), "{lines:#?}");
+        assert!(lines.len() > 5, "{lines:#?}");
+    }
+
+    #[test]
+    fn a_style_cut_by_a_wrap_in_a_cell_keeps_its_style_on_every_row() {
+        let theme = Theme::default();
+        let m = msg("alice", "| h |\n|---|\n| *aaa bbb ccc ddd eee* |");
+        let rows = body_rows_of(&m, 12);
+        // The cell wraps onto several rows, and every span with text in them is bold.
+        assert!(rows.len() >= 7, "{:?}", texts(&rows));
+        let mut seen = 0;
+        for row in &rows[3..rows.len() - 1] {
+            for sp in row.spans.iter().skip(1) {
+                if sp.content.chars().any(char::is_alphabetic) {
+                    assert_eq!(
+                        sp.style,
+                        theme.messages_body.patch(theme.messages_bold),
+                        "{:?}",
+                        sp.content
+                    );
+                    seen += 1;
+                }
+            }
+        }
+        assert!(seen >= 3);
+    }
+
+    #[test]
+    fn a_search_match_in_a_cell_is_highlighted() {
+        let theme = Theme::default();
+        let m = msg("alice", "| a | b |\n|---|---|\n| find the needle | x |");
+        let rows = rows_searching(&m, 60, Some("needle"));
+        let row = rows
+            .iter()
+            .find(|r| text(r).contains("needle"))
+            .expect("row");
+        assert_eq!(style_of(row, "needle"), Some(theme.search_match));
+    }
+
+    #[test]
+    fn a_table_at_the_smallest_width_neither_panics_nor_loses_text() {
+        // Many columns far too narrow: every column at its floor, nothing panics.
+        let m = msg("alice", WIDE);
+        for width in [4u16, 8, 12, 20, 30] {
+            assert!(!body_lines(&m, width).is_empty(), "{width}");
+        }
+        // One column keeps all its text, broken across rows where it must be.
+        let one = msg("alice", "| h |\n|---|\n| abcdefghij |");
+        for width in [4u16, 6, 8] {
+            let lines = body_lines(&one, width);
+            let letters: String = lines
+                .iter()
+                .skip(3)
+                .flat_map(|l| l.chars())
+                .filter(|c| c.is_alphabetic())
+                .collect();
+            assert_eq!(letters, "abcdefghij", "{width}: {lines:?}");
+        }
+        // A table that can fit with its box is never wider than the body.
+        let small = msg("alice", "| a | b |\n|---|---|\n| 1 | 2 |");
+        for width in [11u16, 12, 14] {
+            let lines = body_lines(&small, width);
+            assert!(
+                lines
+                    .iter()
+                    .all(|l| l.chars().count() <= usize::from(width) - 2),
+                "{width}: {lines:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_table_in_a_system_message_is_not_a_table() {
+        let mut m = msg("alice", "| a |\n|---|\n| 1 |");
+        m.kind = MessageKind::System;
+        assert_eq!(body_lines(&m, 40), vec!["| a |", "|---|", "| 1 |"]);
     }
 
     fn alias_map(pairs: &[(&str, &str)]) -> HashMap<String, String> {

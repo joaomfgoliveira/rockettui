@@ -23,6 +23,7 @@ pub mod sanitize;
 pub mod sidebar;
 pub mod status;
 pub mod switcher;
+pub mod table;
 pub mod thread;
 pub mod thread_list;
 pub mod timefmt;

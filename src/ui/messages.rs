@@ -1757,6 +1757,51 @@ mod tests {
     }
 
     #[test]
+    fn a_table_in_the_flow_is_drawn_and_the_row_model_agrees() {
+        let mut app = app_with_shortcodes(wrap::MessageLayout::Compact);
+        let room = RoomId("quiet".to_string());
+        app.messages
+            .get_mut(&room)
+            .expect("room")
+            .last_mut()
+            .expect("message")
+            .body = "| QQQQ | WWWW |\n|:--|--:|\n| ZZZZ | VVVV |".to_string();
+        let terminal = render_pane(&app);
+        let text = all_text(&terminal);
+        assert!(text.contains("QQQQ") && text.contains("VVVV"), "{text}");
+        assert!(!text.contains('|') && !text.contains(":--"), "{text}");
+        let buffer = terminal.backend().buffer();
+        let bold: Vec<_> = (0..buffer.area.height)
+            .flat_map(|y| (0..buffer.area.width).map(move |x| (x, y)))
+            .filter(|&(x, y)| buffer[(x, y)].symbol() == "Q")
+            .collect();
+        assert_eq!(bold.len(), 4);
+        assert!(
+            bold.iter()
+                .all(|&(x, y)| buffer[(x, y)].modifier.contains(Modifier::BOLD))
+        );
+        // The top border, the header, the line under it, the row and the bottom border: five rows,
+        // which the row model counts.
+        let starts = row_starts(&app, &room);
+        let msgs = &app.messages[&room];
+        let ctx = app.pane_row_ctx(&room, msgs);
+        let (width, _) = crate::app::messages::viewport(&app);
+        let last = msgs.len() - 1;
+        let joins = crate::ui::wrap::continuation_flags(msgs, &ctx);
+        let rows = crate::ui::wrap::block_lines(
+            &msgs[last],
+            last.checked_sub(1).map(|p| &msgs[p]),
+            joins[last],
+            width,
+            &ctx,
+        )
+        .1
+        .len();
+        assert_eq!(starts[msgs.len()] - starts[last], rows);
+        assert_eq!(rows, 5);
+    }
+
+    #[test]
     fn shortcodes_compact_52x20() {
         let app = app_with_shortcodes(wrap::MessageLayout::Compact);
         let terminal = render_pane(&app);

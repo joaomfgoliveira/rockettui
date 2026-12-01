@@ -66,6 +66,8 @@ pub const ELEMENT_PATHS: &[&str] = &[
     "messages.code_block",
     "messages.rule",
     "messages.list_marker",
+    "messages.table_header",
+    "messages.table_border",
     "messages.thread",
     "messages.thread_reply_hint",
     "messages.thread_unread",
@@ -322,6 +324,10 @@ pub struct Theme {
     pub messages_rule: Style,
     /// The bullet, number or checkbox of a list item.
     pub messages_list_marker: Style,
+    /// The header row of a table.
+    pub messages_table_header: Style,
+    /// The lines of a table's box, the line under the header included.
+    pub messages_table_border: Style,
     /// The marker row under a thread's first message: the reply count and the last reply time.
     pub messages_thread: Style,
     /// The `[thread]` tag at the start of a reply that is also shown in the channel (the reply's text is italic).
@@ -434,6 +440,8 @@ impl Default for Theme {
             messages_code_block: plain.fg(Color::LightRed),
             messages_rule: plain.fg(Color::DarkGray),
             messages_list_marker: plain.fg(Color::LightCyan),
+            messages_table_header: plain.add_modifier(Modifier::BOLD),
+            messages_table_border: plain.fg(Color::DarkGray),
             messages_thread: plain.fg(Color::Cyan),
             messages_thread_reply_hint: plain.fg(Color::Cyan).add_modifier(Modifier::BOLD),
             messages_thread_unread: plain.fg(Color::Red),
@@ -528,6 +536,8 @@ impl Theme {
             ("messages", "code_block") => Some(&mut self.messages_code_block),
             ("messages", "rule") => Some(&mut self.messages_rule),
             ("messages", "list_marker") => Some(&mut self.messages_list_marker),
+            ("messages", "table_header") => Some(&mut self.messages_table_header),
+            ("messages", "table_border") => Some(&mut self.messages_table_border),
             ("messages", "thread") => Some(&mut self.messages_thread),
             ("messages", "thread_reply_hint") => Some(&mut self.messages_thread_reply_hint),
             ("messages", "thread_unread") => Some(&mut self.messages_thread_unread),
@@ -1092,8 +1102,8 @@ mod tests {
     fn every_element_is_themeable() {
         assert_eq!(
             ELEMENT_PATHS.len(),
-            80,
-            "17 chrome and border paths, the seventeen messages and thread elements, the two thread badge elements and the thread unread mark, the five help elements, the four context elements, the search match, the three results elements, the five reactions popup elements and the eleven picker elements, the four mention and channel elements the five markdown elements and the five block elements"
+            82,
+            "17 chrome and border paths, the seventeen messages and thread elements, the two thread badge elements and the thread unread mark, the five help elements, the four context elements, the search match, the three results elements, the five reactions popup elements and the eleven picker elements, the four mention and channel elements the five markdown elements, the five block elements and the two table elements"
         );
         let mut toml = String::new();
         for (i, path) in ELEMENT_PATHS.iter().enumerate() {
@@ -1336,6 +1346,39 @@ mod tests {
         assert_eq!(theme.messages_quote.fg, Some(Color::Cyan));
         assert_eq!(theme.messages_rule.fg, Some(Color::Gray));
         assert_eq!(theme.messages_list_marker.fg, Some(Color::Green));
+    }
+
+    #[test]
+    fn the_table_elements_have_defaults_and_are_themeable() {
+        let t = Theme::default();
+        assert!(
+            t.messages_table_header
+                .add_modifier
+                .contains(Modifier::BOLD)
+        );
+        assert_ne!(t.messages_table_border, t.messages_body);
+        // A theme that never heard of them keeps the defaults.
+        let (theme, out) = parse_str("[messages.body]\nfg = \"green\"\n");
+        assert!(out.is_empty(), "{out:?}");
+        assert_eq!(theme.messages_table_header, t.messages_table_header);
+        assert_eq!(theme.messages_table_border, t.messages_table_border);
+        // A partial override keeps the rest of the default.
+        let (theme, out) = parse_str(
+            "[messages.table_header]\nfg = \"cyan\"\n[messages.table_border]\nbg = \"#222222\"\n",
+        );
+        assert!(out.is_empty(), "{out:?}");
+        assert_eq!(theme.messages_table_header.fg, Some(Color::Cyan));
+        assert!(
+            theme
+                .messages_table_header
+                .add_modifier
+                .contains(Modifier::BOLD)
+        );
+        assert_eq!(
+            theme.messages_table_border.bg,
+            Some(Color::Rgb(0x22, 0x22, 0x22))
+        );
+        assert_eq!(theme.messages_table_border.fg, t.messages_table_border.fg);
     }
 
     #[test]
