@@ -166,16 +166,14 @@ impl Parsed {
 }
 
 /// The styles and hidden delimiters of `text`, line by line. Ranges are byte offsets into `text`.
+/// The lines of a fenced block, and its fences, are left as written, by the rule of `ui::blocks`.
 pub fn scan(text: &str) -> Parsed {
     let mut out = Parsed::default();
     let mut base = 0;
-    let mut fenced = false;
-    for line in text.split('\n') {
-        // The lines of a fenced block, and the fences, are code: left as written. (How a block is
-        // drawn is for the block markdown change; here it only keeps its text from being styled.)
-        let fence = is_fence(line);
-        fenced ^= fence;
-        let worth = if !fence && !fenced && line.len() <= MAX_LINE {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let roles = crate::ui::blocks::fence_roles(&lines);
+    for (line, role) in lines.iter().zip(roles) {
+        let worth = if role == crate::ui::blocks::Role::None && line.len() <= MAX_LINE {
             worth_scanning(line)
         } else {
             None
@@ -200,7 +198,8 @@ pub fn scan(text: &str) -> Parsed {
 }
 
 /// The styles and hidden delimiters of one line that is not in a fenced block; ranges are byte
-/// offsets into `line`. The draft scans line by line and keeps the fence state itself.
+/// offsets into `line`. The draft scans line by line and keeps the fence state itself
+/// (`blocks::fence_roles`).
 pub fn scan_line(line: &str) -> Parsed {
     let mut out = Parsed::default();
     if let Some(has_url) = worth_scanning(line).filter(|_| line.len() <= MAX_LINE) {
@@ -210,14 +209,6 @@ pub fn scan_line(line: &str) -> Parsed {
         out.groups.sort_by_key(|r| r.start);
     }
     out
-}
-
-/// A line that opens or closes a fenced block: it starts with three backticks and has no other
-/// three in it (so ```` ```x``` ```` on one line is not a fence).
-pub(crate) fn is_fence(line: &str) -> bool {
-    line.trim_start()
-        .strip_prefix("```")
-        .is_some_and(|rest| !rest.contains("```"))
 }
 
 fn shift(r: Range<usize>, by: usize) -> Range<usize> {
@@ -656,37 +647,6 @@ pub fn piece_style(
     }
 }
 
-/// `text` as it is drawn in a message, with its delimiters hidden, as spans: each run of one set of
-/// styles is laid over `base`. For text that is built into the app, such as the help examples.
-pub fn drawn_spans(
-    text: &str,
-    base: ratatui::style::Style,
-    theme: &Theme,
-) -> Vec<ratatui::text::Span<'static>> {
-    let parsed = scan(text);
-    let mut out: Vec<ratatui::text::Span<'static>> = Vec::new();
-    let mut run = String::new();
-    let mut current = Styles::NONE;
-    for (at, c) in text.char_indices() {
-        if parsed.is_hidden(at) {
-            continue;
-        }
-        let now = parsed.styles_at(at);
-        if now != current && !run.is_empty() {
-            out.push(ratatui::text::Span::styled(
-                std::mem::take(&mut run),
-                current.over(base, theme),
-            ));
-        }
-        current = now;
-        run.push(c);
-    }
-    if !run.is_empty() {
-        out.push(ratatui::text::Span::styled(run, current.over(base, theme)));
-    }
-    out
-}
-
 /// What is open at the end of a drawn row, carried to the start of the next: a style or a mention
 /// cut by wrapping is a range in both rows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -920,8 +880,10 @@ mod tests {
         assert_eq!(p.spans.len(), 2);
         // Three backticks around text on one line is not a fence.
         assert!(scan("```x``` *y*").spans.contains(&(9..10, Style::Bold)));
-        // A fence that is never closed runs to the end.
-        assert!(scan("```\n*a*").is_empty());
+        // A fence that is never closed is no fence: its lines are styled as usual.
+        assert_eq!(view("```\n*a*"), "```\nb{a}");
+        // A block with no body is no fence either.
+        assert_eq!(view("```\n```\n*a*"), "```\n```\nb{a}");
     }
 
     #[test]

@@ -307,6 +307,39 @@ mod tests {
     }
 
     #[test]
+    fn blocks_in_a_thread_reply_are_drawn_in_the_thread_pane() {
+        let mut app = app_with_thread(160, 24);
+        let thread = app.thread.as_mut().expect("thread");
+        let reply = thread
+            .messages
+            .iter_mut()
+            .find(|m| m.id == "2")
+            .expect("reply");
+        reply.body = "> QQQQ\n- ZZZZ".to_string();
+        // The border is `\u{2502}` too, so the gutter is a glyph nothing else draws.
+        app.theme.markers.quote = "\u{00a7}".to_string();
+        let buffer = render_buffer(&app, 160, 24);
+        let pane: Vec<(u16, u16)> = (80..160)
+            .flat_map(|x| (0..24).map(move |y| (x, y)))
+            .collect();
+        let count = |c: &str| {
+            pane.iter()
+                .filter(|&&(x, y)| buffer[(x, y)].symbol() == c)
+                .count()
+        };
+        assert_eq!(count("\u{00a7}"), 1, "one gutter");
+        assert_eq!(count("\u{2022}"), 1, "one bullet");
+        assert_eq!(count("Q"), 4);
+        // The gutter, a space and the text; the `>` that was typed is not drawn.
+        let (x, y) = *pane
+            .iter()
+            .find(|&&(x, y)| buffer[(x, y)].symbol() == "Q")
+            .expect("the quoted text");
+        assert_eq!(buffer[(x - 1, y)].symbol(), " ");
+        assert_eq!(buffer[(x - 2, y)].symbol(), "\u{00a7}");
+    }
+
+    #[test]
     fn the_room_draft_and_the_thread_draft_show_at_once() {
         let mut app = app_with_thread(160, 24);
         app.focus = Focus::Messages;

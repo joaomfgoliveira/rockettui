@@ -1,6 +1,7 @@
 //! The view: a pure function of `&App` onto a ratatui `Frame`. It never mutates `App`.
 
 pub mod attachment;
+pub mod blocks;
 pub mod channels;
 pub mod context;
 pub mod emoji;

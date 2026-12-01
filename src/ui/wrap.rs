@@ -367,7 +367,6 @@ fn text_rows(
     if !keep {
         return compute_text_rows(msg, drawn, width, body_style, query, ctx);
     }
-    let look = TextLook::of(ctx.theme);
     let normal = msg.kind == MessageKind::Normal;
     let key = {
         use std::hash::{Hash, Hasher};
@@ -388,9 +387,9 @@ fn text_rows(
     };
     let hit = TEXT_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        if cache.look.as_ref() != Some(&look) {
+        if !cache.look.as_ref().is_some_and(|l| l.matches(ctx.theme)) {
             cache.entries.clear();
-            cache.look = Some(look.clone());
+            cache.look = Some(TextLook::of(ctx.theme));
         }
         cache
             .entries
@@ -442,7 +441,8 @@ struct TextCache {
     entries: std::collections::HashMap<u64, TextEntry>,
 }
 
-/// The theme styles the text rows read besides the body style, which is part of the entry.
+/// The theme values the text rows read besides the body style, which is part of the entry: the
+/// styles of what they draw, and the two marker strings they put in front of a bullet and a quote.
 #[derive(Clone, PartialEq)]
 struct TextLook {
     edited: ratatui::style::Style,
@@ -450,6 +450,9 @@ struct TextLook {
     custom_emoji: ratatui::style::Style,
     mentions: [ratatui::style::Style; 4],
     markdown: [ratatui::style::Style; 5],
+    blocks: [ratatui::style::Style; 5],
+    bullet: String,
+    quote: String,
 }
 
 impl TextLook {
@@ -471,7 +474,48 @@ impl TextLook {
                 theme.messages_code,
                 theme.messages_link,
             ],
+            blocks: [
+                theme.messages_heading,
+                theme.messages_quote,
+                theme.messages_code_block,
+                theme.messages_rule,
+                theme.messages_list_marker,
+            ],
+            bullet: theme.markers.bullet.clone(),
+            quote: theme.markers.quote.clone(),
         }
+    }
+
+    /// True when `theme` gives the values this look was made from, without building another.
+    fn matches(&self, theme: &crate::config::Theme) -> bool {
+        self.edited == theme.messages_edited
+            && self.search_match == theme.search_match
+            && self.custom_emoji == theme.messages_custom_emoji
+            && self.mentions
+                == [
+                    theme.messages_mention,
+                    theme.messages_mention_self,
+                    theme.messages_mention_group,
+                    theme.messages_channel,
+                ]
+            && self.markdown
+                == [
+                    theme.messages_bold,
+                    theme.messages_italic,
+                    theme.messages_strike,
+                    theme.messages_code,
+                    theme.messages_link,
+                ]
+            && self.blocks
+                == [
+                    theme.messages_heading,
+                    theme.messages_quote,
+                    theme.messages_code_block,
+                    theme.messages_rule,
+                    theme.messages_list_marker,
+                ]
+            && self.bullet == theme.markers.bullet
+            && self.quote == theme.markers.quote
     }
 }
 
@@ -498,30 +542,34 @@ fn compute_text_rows(
     query: Option<&str>,
     ctx: &RowCtx,
 ) -> Vec<Vec<Span<'static>>> {
-    // Inline markdown (`ui::markdown`) and mentions and channel references (`ui::mention`) go
-    // through wrapping as zero-width markers, so a style or a token cut by a wrap keeps its style
-    // on both rows, and the delimiters markdown hides are not measured. Only an ordinary message
-    // has any.
-    let marked = if msg.kind == MessageKind::Normal {
-        let parsed = crate::ui::markdown::scan(drawn);
-        let tokens = crate::ui::mention::tokens(drawn, msg.refs.as_ref(), ctx.own_user);
-        crate::ui::markdown::mark(drawn, &parsed, &tokens)
+    let mut inside = false;
+    let mut rows = if msg.kind == MessageKind::Normal {
+        message_block_rows(
+            drawn,
+            msg.refs.as_ref(),
+            ctx.own_user,
+            ctx.theme,
+            width,
+            body_style,
+            query,
+            &mut inside,
+        )
     } else {
-        Cow::Borrowed(drawn)
+        // A system message is fixed text the client wrote itself: no markdown, no blocks.
+        let mut open = crate::ui::markdown::Open::default();
+        wrap_clean(drawn, width)
+            .into_iter()
+            .map(|row| {
+                let (row, marks) = crate::ui::markdown::strip(&row, &mut open);
+                let spans = highlight_row(row, body_style, query, ctx.theme, &marks);
+                crate::ui::emoji::expand(spans, ctx.theme.messages_custom_emoji, &mut inside)
+            })
+            .collect()
     };
-    let (mut inside, mut open) = (false, crate::ui::markdown::Open::default());
-    let mut rows: Vec<Vec<Span<'static>>> = wrap_clean(&marked, width)
-        .into_iter()
-        .map(|row| {
-            let (row, marks) = crate::ui::markdown::strip(&row, &mut open);
-            let spans = highlight_row(row, body_style, query, ctx.theme, &marks);
-            crate::ui::emoji::expand(spans, ctx.theme.messages_custom_emoji, &mut inside)
-        })
-        .collect();
     if msg.edited {
-        let last_width: usize = rows
-            .last()
-            .map_or(0, |row| row.iter().map(|s| s.content.width()).sum());
+        let last_width: usize = rows.last().map_or(0, |row: &Vec<Span<'static>>| {
+            row.iter().map(|s| s.content.width()).sum()
+        });
         if last_width + EDITED_MARKER.width() <= width {
             if let Some(last) = rows.last_mut() {
                 last.push(Span::styled(EDITED_MARKER, ctx.theme.messages_edited));
@@ -534,6 +582,136 @@ fn compute_text_rows(
         }
     }
     rows
+}
+
+/// The rows `text` is drawn as in a message of ordinary text, at `width` columns and over `base`:
+/// blocks, inline markdown and all, with no server mention list. For text that is built into the
+/// app, such as the help examples, so they are drawn by the layout a message uses.
+pub fn markdown_rows(
+    text: &str,
+    width: usize,
+    base: ratatui::style::Style,
+    theme: &crate::config::Theme,
+) -> Vec<Vec<Span<'static>>> {
+    message_block_rows(text, None, None, theme, width, base, None, &mut false)
+}
+
+/// The least columns a list item's text keeps however deeply it is nested.
+const MIN_ITEM_TEXT: usize = 8;
+
+/// The rows of an ordinary message, a line at a time: every line goes through one path with a
+/// prefix (empty for a paragraph) for its first row, the same width of blanks for the rows after it,
+/// and its text wrapped at what is left. Inline markdown (`ui::markdown`) and mentions
+/// (`ui::mention`) go through the wrapping as zero-width markers, so a style or a token cut by a
+/// wrap keeps its style on both rows and hidden delimiters are not measured. The lines of a fenced
+/// block are drawn as written, and its fences not at all.
+#[allow(clippy::too_many_arguments)]
+fn message_block_rows(
+    drawn: &str,
+    refs: Option<&crate::data::Refs>,
+    own: Option<&str>,
+    theme: &crate::config::Theme,
+    width: usize,
+    body_style: ratatui::style::Style,
+    query: Option<&str>,
+    inside: &mut bool,
+) -> Vec<Vec<Span<'static>>> {
+    use crate::ui::blocks::{self, Kind, Marker};
+    let mut rows = Vec::new();
+    for line in blocks::parse(drawn) {
+        let content = &drawn[line.content.clone()];
+        // The prefix of the first row, the prefix of the rows after it, and the style of the text.
+        let (first, rest, style) = match &line.kind {
+            Kind::Fence => continue,
+            Kind::Rule => {
+                rows.push(vec![Span::styled(
+                    "\u{2500}".repeat(width),
+                    body_style.patch(theme.messages_rule),
+                )]);
+                continue;
+            }
+            Kind::Code => {
+                let style = body_style.patch(theme.messages_code_block);
+                rows.extend(code_rows(content, width, style, query, theme));
+                continue;
+            }
+            Kind::Paragraph => (Vec::new(), None, body_style),
+            Kind::Heading => (Vec::new(), None, body_style.patch(theme.messages_heading)),
+            // A bare `>` draws nothing, as in the web client: there is no empty row in a quote.
+            Kind::Quote if content.is_empty() => continue,
+            Kind::Quote => {
+                let gutter = format!("{} ", sanitize_line(&theme.markers.quote));
+                let span = Span::styled(gutter, body_style.patch(theme.messages_quote));
+                // The gutter is on every row of a quote, wrapped or not.
+                (vec![span.clone()], Some(vec![span]), body_style)
+            }
+            Kind::Item { marker, depth } => {
+                let text = match marker {
+                    Marker::Bullet => sanitize_line(&theme.markers.bullet).into_owned(),
+                    Marker::Ordered(number) => format!("{number}."),
+                    Marker::Task(true) => "[x]".to_string(),
+                    Marker::Task(false) => "[ ]".to_string(),
+                };
+                let marker_width = text.width() + 1;
+                let indent = (2 * depth).min(width.saturating_sub(marker_width + MIN_ITEM_TEXT));
+                let mut spans = Vec::new();
+                if indent > 0 {
+                    spans.push(Span::raw(" ".repeat(indent)));
+                }
+                spans.push(Span::styled(
+                    format!("{text} "),
+                    body_style.patch(theme.messages_list_marker),
+                ));
+                (spans, None, body_style)
+            }
+        };
+        let prefix_width: usize = first.iter().map(|s| s.content.width()).sum();
+        let content_width = width.saturating_sub(prefix_width).max(1);
+        let parsed = crate::ui::markdown::scan_line(content);
+        let tokens = crate::ui::mention::tokens(content, refs, own);
+        let marked = crate::ui::markdown::mark(content, &parsed, &tokens);
+        let mut open = crate::ui::markdown::Open::default();
+        for (i, row) in wrap_clean(&marked, content_width).into_iter().enumerate() {
+            let (row, marks) = crate::ui::markdown::strip(&row, &mut open);
+            let spans = highlight_row(row, style, query, theme, &marks);
+            let spans = crate::ui::emoji::expand(spans, theme.messages_custom_emoji, inside);
+            let mut out = if i == 0 {
+                first.clone()
+            } else if let Some(rest) = &rest {
+                rest.clone()
+            } else if prefix_width > 0 {
+                // A list item continues under its text.
+                vec![Span::raw(" ".repeat(prefix_width))]
+            } else {
+                Vec::new()
+            };
+            out.extend(spans);
+            rows.push(out);
+        }
+    }
+    rows
+}
+
+/// The rows of one line of a fenced block: as written, wrapped at `width`, and padded with blanks
+/// in the block's style to `width`, so a background on the style makes a block and not ragged text.
+fn code_rows(
+    content: &str,
+    width: usize,
+    style: ratatui::style::Style,
+    query: Option<&str>,
+    theme: &crate::config::Theme,
+) -> Vec<Vec<Span<'static>>> {
+    wrap_clean(content, width)
+        .into_iter()
+        .map(|row| {
+            let used = row.width();
+            let mut spans = highlight_row(row, style, query, theme, &[]);
+            if used < width {
+                spans.push(Span::styled(" ".repeat(width - used), style));
+            }
+            spans
+        })
+        .collect()
 }
 
 /// The text of the thread marker row of a message with replies: `-> 3 replies, last 14:02`, or
@@ -2818,6 +2996,486 @@ mod tests {
         failed.send = SendState::Failed;
         let c = rows_under(&failed, 60, &theme, None, None, &none);
         assert_ne!(style_of(&c[0], "text"), style_of(&a[0], "text"));
+    }
+
+    // Blocks.
+
+    /// The body lines of `m` at `width` columns in the two-line layout: its rows after the header,
+    /// without the two-column indent, as text.
+    fn body_lines(m: &Message, width: u16) -> Vec<String> {
+        let rows = rows_with(
+            m,
+            width,
+            MessageLayout::TwoLine,
+            &HashMap::new(),
+            Some("me"),
+        );
+        rows[1..].iter().map(|l| text(l)[2..].to_string()).collect()
+    }
+
+    fn body_rows_of(m: &Message, width: u16) -> Vec<Line<'static>> {
+        let rows = rows_with(
+            m,
+            width,
+            MessageLayout::TwoLine,
+            &HashMap::new(),
+            Some("me"),
+        );
+        rows[1..].to_vec()
+    }
+
+    /// The old text pipeline, over the whole text at once, as it was before blocks: what a message
+    /// of only paragraphs must still give.
+    fn whole_text_rows(
+        msg: &Message,
+        drawn: &str,
+        width: usize,
+        body_style: Style,
+        query: Option<&str>,
+        ctx: &RowCtx,
+    ) -> Vec<Vec<Span<'static>>> {
+        let parsed = crate::ui::markdown::scan(drawn);
+        let tokens = crate::ui::mention::tokens(drawn, msg.refs.as_ref(), ctx.own_user);
+        let marked = crate::ui::markdown::mark(drawn, &parsed, &tokens);
+        let (mut inside, mut open) = (false, crate::ui::markdown::Open::default());
+        wrap_clean(&marked, width)
+            .into_iter()
+            .map(|row| {
+                let (row, marks) = crate::ui::markdown::strip(&row, &mut open);
+                let spans = highlight_row(row, body_style, query, ctx.theme, &marks);
+                crate::ui::emoji::expand(spans, ctx.theme.messages_custom_emoji, &mut inside)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_message_of_paragraphs_lays_out_as_the_whole_text_wrap_did() {
+        let theme = Theme::default();
+        let format = TimeFormat::default();
+        let none = HashMap::new();
+        let texts = [
+            "hello world",
+            "one\n\ntwo",
+            "trailing newline\n",
+            "\nleading blank line",
+            "  leading spaces keep\nnext line",
+            "a very long line of words that has to wrap at the narrow widths of the test, twice",
+            "*bold* and _it_ and `code` @bob #dev https://example.com/x [d](https://e.com)",
+            "multi\nline *styled\nacross* lines",
+            "mail a@b.com and bob@example.com, then @me",
+            "a - b > c # d --- e 1.5 f",
+            "x\n\n\ny",
+        ];
+        for text in texts {
+            let mut m = with_refs(text, &["bob", "me"], &["dev"]);
+            m.edited = false;
+            for width in [10usize, 24, 80] {
+                for query in [None, Some("line")] {
+                    let ctx = RowCtx {
+                        layout: MessageLayout::TwoLine,
+                        author_col: 5,
+                        time_col: 5,
+                        time_format: &format,
+                        zone: Zone::Utc,
+                        theme: &theme,
+                        search: query,
+                        aliases: &none,
+                        emoji: crate::app::emoji::EmojiView::none(),
+                        attach: crate::ui::attachment::AttachView::none(),
+                        own_user: Some("me"),
+                        unread_before: None,
+                        unread_threads: None,
+                        in_thread: false,
+                        grouping: None,
+                        own_id: None,
+                    };
+                    let style = theme.messages_body;
+                    assert_eq!(
+                        compute_text_rows(&m, text, width, style, query, &ctx),
+                        whole_text_rows(&m, text, width, style, query, &ctx),
+                        "{text:?} at {width}, search {query:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn quotes_have_a_gutter_on_every_row_and_a_bare_marker_draws_nothing() {
+        let theme = Theme::default();
+        let m = msg("alice", "> first\n>second\n>\n> > deep");
+        assert_eq!(
+            body_lines(&m, 40),
+            vec!["\u{2502} first", "\u{2502} second", "\u{2502} > deep"]
+        );
+        let rows = body_rows_of(&m, 40);
+        assert_eq!(
+            style_of(&rows[0], "\u{2502}"),
+            Some(theme.messages_body.patch(theme.messages_quote))
+        );
+        // A long line wraps and every row keeps the gutter, under the first letter.
+        let long = msg(
+            "alice",
+            "> one two three four five six seven eight nine ten",
+        );
+        let lines = body_lines(&long, 20);
+        assert!(lines.len() >= 3, "{lines:?}");
+        assert!(
+            lines.iter().all(|l| l.starts_with("\u{2502} ")),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn bullets_ordered_numbers_and_tasks_hang_under_their_text() {
+        let theme = Theme::default();
+        let m = msg(
+            "alice",
+            "- one\n* two\n3. third\n1. first\n- [ ] write\n- [x] test",
+        );
+        assert_eq!(
+            body_lines(&m, 40),
+            vec![
+                "\u{2022} one",
+                "\u{2022} two",
+                "3. third",
+                "1. first",
+                "[ ] write",
+                "[x] test"
+            ]
+        );
+        let rows = body_rows_of(&m, 40);
+        for (row, marker) in [(0, "\u{2022}"), (2, "3."), (4, "[ ]")] {
+            assert_eq!(
+                style_of(&rows[row], marker),
+                Some(theme.messages_body.patch(theme.messages_list_marker)),
+                "{marker}"
+            );
+        }
+        // A wrapped item continues under its text, whatever the marker's width.
+        let long = |marker: &str| {
+            body_lines(
+                &msg(
+                    "alice",
+                    &format!("{marker} one two three four five six seven eight"),
+                ),
+                22,
+            )
+        };
+        for (marker, indent) in [("-", 2), ("10.", 4), ("- [x]", 4)] {
+            let lines = if marker == "- [x]" {
+                body_lines(
+                    &msg("alice", "- [x] one two three four five six seven eight"),
+                    22,
+                )
+            } else {
+                long(marker)
+            };
+            assert!(lines.len() >= 2, "{marker}: {lines:?}");
+            let blank = " ".repeat(if marker == "- [x]" { 4 } else { indent });
+            assert!(lines[1].starts_with(&blank), "{marker}: {lines:?}");
+            assert!(!lines[1].trim_start().is_empty());
+            assert_eq!(
+                lines[1].len() - lines[1].trim_start().len(),
+                blank.len(),
+                "{lines:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn nested_items_are_two_columns_deeper_and_mixed_kinds_nest() {
+        let m = msg("alice", "- a\n  - b\n    - c\n  1. d\n- e");
+        assert_eq!(
+            body_lines(&m, 40),
+            vec![
+                "\u{2022} a",
+                "  \u{2022} b",
+                "    \u{2022} c",
+                "  1. d",
+                "\u{2022} e"
+            ]
+        );
+        // An indented line that is not below an item is text as written.
+        assert_eq!(body_lines(&msg("alice", "  - x"), 40), vec!["  - x"]);
+    }
+
+    #[test]
+    fn deep_nesting_on_a_narrow_pane_keeps_the_text_in_view() {
+        let deep = "- a\n  - b\n    - c\n      - d\n        - e\n          - f\n            - g";
+        let m = msg("alice", deep);
+        let lines = body_lines(&m, 16);
+        assert_eq!(lines.len(), 7, "{lines:?}");
+        for (line, letter) in lines.iter().zip("abcdefg".chars()) {
+            assert!(line.contains(letter), "{line:?}");
+            assert!(line.chars().count() <= 14, "{line:?}");
+        }
+    }
+
+    #[test]
+    fn headings_and_rules() {
+        let theme = Theme::default();
+        let m = msg("alice", "## Plan\n---\n##### deep\n#tag\n--");
+        let lines = body_lines(&m, 20);
+        assert_eq!(lines[0], "Plan");
+        assert_eq!(lines[1], "\u{2500}".repeat(18));
+        assert_eq!(&lines[2..], ["##### deep", "#tag", "--"]);
+        let rows = body_rows_of(&m, 20);
+        assert_eq!(
+            style_of(&rows[0], "Plan"),
+            Some(theme.messages_body.patch(theme.messages_heading))
+        );
+        assert_eq!(
+            rows[1].spans.last().map(|s| s.style),
+            Some(theme.messages_body.patch(theme.messages_rule))
+        );
+    }
+
+    #[test]
+    fn a_star_item_with_a_bare_star_is_a_paragraph_with_bold_as_in_the_web_client() {
+        let theme = Theme::default();
+        let m = msg("alice", "* a * b\n* c *d* e");
+        let rows = body_rows_of(&m, 40);
+        // No bullet on the first line: ` a ` is bold and the stars are gone.
+        assert!(!text(&rows[0]).contains('\u{2022}'), "{}", text(&rows[0]));
+        assert_eq!(
+            style_of(&rows[0], " a "),
+            Some(theme.messages_body.patch(theme.messages_bold))
+        );
+        // The second is an item whose text holds a bold pair.
+        assert!(
+            text(&rows[1])[2..].starts_with("\u{2022} c d e"),
+            "{}",
+            text(&rows[1])
+        );
+    }
+
+    #[test]
+    fn block_syntax_not_at_the_line_start_is_text() {
+        let m = msg("alice", "see - this\na > b\n-x\n- \n1.5 is");
+        assert_eq!(
+            body_lines(&m, 40),
+            vec!["see - this", "a > b", "-x", "-", "1.5 is"]
+        );
+    }
+
+    #[test]
+    fn inline_markdown_and_mentions_work_inside_blocks() {
+        let theme = Theme::default();
+        let m = with_refs("- *done* with @bob\n> _quoted_\n# *big*", &["bob"], &[]);
+        let rows = body_rows_of(&m, 60);
+        assert_eq!(text(&rows[0])[2..].to_string(), "\u{2022} done with @bob");
+        assert_eq!(
+            style_of(&rows[0], "done"),
+            Some(theme.messages_body.patch(theme.messages_bold))
+        );
+        assert_eq!(
+            style_of(&rows[0], "@bob"),
+            Some(theme.messages_body.patch(theme.messages_mention))
+        );
+        assert_eq!(
+            style_of(&rows[1], "quoted"),
+            Some(theme.messages_body.patch(theme.messages_italic))
+        );
+        assert_eq!(
+            style_of(&rows[2], "big").map(|s| s.add_modifier),
+            Some(
+                theme
+                    .messages_body
+                    .patch(theme.messages_heading)
+                    .patch(theme.messages_bold)
+                    .add_modifier
+            )
+        );
+        // A style cut by a wrap keeps its style on both rows of an item.
+        let long = msg("alice", "- *aaa bbb ccc ddd eee fff*");
+        for row in &body_rows_of(&long, 14) {
+            for sp in &row.spans {
+                if ["aaa", "bbb", "ccc", "ddd", "eee", "fff"]
+                    .iter()
+                    .any(|w| sp.content.contains(w))
+                {
+                    assert_eq!(sp.style, theme.messages_body.patch(theme.messages_bold));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_search_match_in_a_block_is_highlighted() {
+        let theme = Theme::default();
+        let m = msg("alice", "> find the needle\n- and a needle");
+        let rows = rows_searching(&m, 60, Some("needle"));
+        for row in &rows {
+            assert_eq!(
+                style_of(row, "needle"),
+                Some(theme.search_match),
+                "{}",
+                text(row)
+            );
+        }
+    }
+
+    #[test]
+    fn a_fenced_block_is_drawn_as_written_on_its_own_style_without_its_fences() {
+        let theme = Theme::default();
+        let m = msg(
+            "alice",
+            "before\n```rust\nlet *p = x_y_;\n  - not a list\n```\nafter",
+        );
+        let lines = body_lines(&m, 30);
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        assert_eq!(lines[0], "before");
+        // Padded to the body width, so a background makes a block.
+        assert_eq!(lines[1], format!("{:<28}", "let *p = x_y_;"));
+        assert_eq!(lines[2], format!("{:<28}", "  - not a list"));
+        assert_eq!(lines[3], "after");
+        let rows = body_rows_of(&m, 30);
+        let code = theme.messages_body.patch(theme.messages_code_block);
+        assert!(
+            // After the two-column indent every span of the row is the block's.
+            rows[1].spans[1..].iter().all(|s| s.style == code),
+            "{:?}",
+            rows[1].spans
+        );
+        assert_eq!(
+            rows[0].spans.last().map(|s| s.style),
+            Some(theme.messages_body)
+        );
+        assert!(!lines.join("").contains("rust") && !lines.join("").contains("```"));
+    }
+
+    #[test]
+    fn a_long_code_line_wraps_and_every_row_is_a_code_row() {
+        let theme = Theme::default();
+        let m = msg(
+            "alice",
+            "```\nfn a_very_long_function_name_that_wraps(x: u32) -> u32 { x }\n```",
+        );
+        let rows = body_rows_of(&m, 24);
+        assert!(rows.len() >= 3, "{:?}", texts(&rows));
+        let code = theme.messages_body.patch(theme.messages_code_block);
+        for row in &rows {
+            assert!(row.spans[1..].iter().all(|s| s.style == code));
+            assert_eq!(text(row)[2..].chars().count(), 22);
+        }
+    }
+
+    #[test]
+    fn a_fence_never_closed_is_ordinary_text() {
+        let theme = Theme::default();
+        let m = msg("alice", "```\n*a*\n- b");
+        let rows = body_rows_of(&m, 30);
+        assert_eq!(
+            texts(&rows)
+                .iter()
+                .map(|t| t[2..].to_string())
+                .collect::<Vec<_>>(),
+            vec!["```", "a", "\u{2022} b"]
+        );
+        assert_eq!(
+            style_of(&rows[1], "a"),
+            Some(theme.messages_body.patch(theme.messages_bold))
+        );
+    }
+
+    #[test]
+    fn a_longer_fence_holds_a_line_of_three() {
+        let m = msg("alice", "````\n```\nx\n````");
+        let lines = body_lines(&m, 12);
+        assert_eq!(
+            lines,
+            vec![format!("{:<10}", "```"), format!("{:<10}", "x")]
+        );
+    }
+
+    #[test]
+    fn a_search_match_inside_a_code_block_is_highlighted() {
+        let theme = Theme::default();
+        let m = msg("alice", "```\nlet needle = 1;\n```");
+        let rows = rows_searching(&m, 60, Some("needle"));
+        assert_eq!(style_of(&rows[0], "needle"), Some(theme.search_match));
+    }
+
+    #[test]
+    fn mentions_and_links_in_a_code_block_are_literal() {
+        let theme = Theme::default();
+        let m = with_refs("```\n@bob [a](https://x.com) :tada:\n```", &["bob"], &[]);
+        let rows = body_rows_of(&m, 50);
+        assert!(text(&rows[0])[2..].starts_with("@bob [a](https://x.com) :tada:"));
+        let code = theme.messages_body.patch(theme.messages_code_block);
+        assert!(rows[0].spans[1..].iter().all(|s| s.style == code));
+    }
+
+    #[test]
+    fn a_system_message_is_not_given_blocks_and_an_edited_block_message_keeps_its_mark() {
+        let mut sys = msg("alice", "> x\n- y\n# z");
+        sys.kind = MessageKind::System;
+        assert_eq!(body_lines(&sys, 40), vec!["> x", "- y", "# z"]);
+        let mut edited = msg("alice", "> quoted");
+        edited.edited = true;
+        let lines = body_lines(&edited, 40);
+        assert!(lines[0].starts_with("\u{2502} quoted"), "{lines:?}");
+        assert!(lines[0].contains("(edited)"), "{lines:?}");
+    }
+
+    #[test]
+    fn every_block_theme_value_is_part_of_the_cached_rows_look() {
+        let none = HashMap::new();
+        let m = msg("alice", "# h\n> q\n- i\n---\n```\nc\n```");
+        let base = Theme::default();
+        let rows = |theme: &Theme| rows_under(&m, 40, theme, None, None, &none);
+        let before = rows(&base);
+        assert_eq!(rows(&base), before);
+        let red = Style::new().fg(Color::Red);
+        let variants = [
+            (
+                "heading",
+                Theme {
+                    messages_heading: red,
+                    ..Theme::default()
+                },
+            ),
+            (
+                "quote",
+                Theme {
+                    messages_quote: red,
+                    ..Theme::default()
+                },
+            ),
+            (
+                "code_block",
+                Theme {
+                    messages_code_block: red,
+                    ..Theme::default()
+                },
+            ),
+            (
+                "rule",
+                Theme {
+                    messages_rule: red,
+                    ..Theme::default()
+                },
+            ),
+            (
+                "list_marker",
+                Theme {
+                    messages_list_marker: red,
+                    ..Theme::default()
+                },
+            ),
+        ];
+        for (name, theme) in &variants {
+            assert_ne!(rows(theme), before, "{name} changes the rows");
+            assert_eq!(rows(&base), before, "and back");
+        }
+        let mut other = Theme::default();
+        other.markers.bullet = "*".to_string();
+        assert_ne!(rows(&other), before, "the bullet");
+        let mut other = Theme::default();
+        other.markers.quote = ">".to_string();
+        assert_ne!(rows(&other), before, "the quote gutter");
+        assert_eq!(rows(&base), before);
     }
 
     fn alias_map(pairs: &[(&str, &str)]) -> HashMap<String, String> {
