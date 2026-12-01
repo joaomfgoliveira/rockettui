@@ -20,10 +20,12 @@ pub enum HelpLine {
         keys: String,
         desc: String,
     },
-    /// An example of inline markdown: `typed` is the text as written, and the overlay draws it
-    /// beside itself as it looks in a message (`ui::markdown`), in the live theme.
+    /// A line of an example of markdown: `source` is the whole example as typed and `line` the
+    /// typed line this row shows on the left. The overlay draws row `line` of the example as a
+    /// message draws it (`ui::wrap::markdown_rows`) on the right, in the live theme.
     Markdown {
-        typed: String,
+        source: &'static str,
+        line: usize,
     },
     Blank,
 }
@@ -32,7 +34,8 @@ pub enum HelpLine {
 pub const MARKDOWN_HEADING: &str = "Markdown (type it as shown on the left)";
 
 /// What the section shows: text as typed, drawn beside it as it looks once sent. Built into the app
-/// and drawn by the same scanner as a message, so it cannot drift from what messages do.
+/// and drawn by the same layout as a message, so it cannot drift from what messages do. An example
+/// may take several typed lines (a fenced block), each its own row of the overlay.
 pub const MARKDOWN_EXAMPLES: &[&str] = &[
     "*bold*  or  **bold**",
     "_italic_  or  __italic__",
@@ -43,6 +46,13 @@ pub const MARKDOWN_EXAMPLES: &[&str] = &[
     "https://example.com",
     "*bold _and italic_*",
     "\\*  (a literal star)",
+    "- item",
+    "1. item",
+    "- [x] done",
+    "> quote",
+    "# Heading",
+    "---",
+    "```rust\nlet x = 1;\n```",
 ];
 
 /// The index of the heading of the Markdown section in `lines`.
@@ -263,9 +273,9 @@ pub fn build(keymap: &Keymap) -> Vec<HelpLine> {
     }
     lines.push(HelpLine::Blank);
     lines.push(HelpLine::Heading(MARKDOWN_HEADING.to_string()));
-    lines.extend(MARKDOWN_EXAMPLES.iter().map(|typed| HelpLine::Markdown {
-        typed: (*typed).to_string(),
-    }));
+    for source in MARKDOWN_EXAMPLES {
+        lines.extend((0..source.lines().count()).map(|line| HelpLine::Markdown { source, line }));
+    }
     lines.push(HelpLine::Blank);
     lines.push(HelpLine::Heading("Commands".to_string()));
     for def in COMMANDS {

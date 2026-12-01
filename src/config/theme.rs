@@ -61,6 +61,11 @@ pub const ELEMENT_PATHS: &[&str] = &[
     "messages.strike",
     "messages.code",
     "messages.link",
+    "messages.heading",
+    "messages.quote",
+    "messages.code_block",
+    "messages.rule",
+    "messages.list_marker",
     "messages.thread",
     "messages.thread_reply_hint",
     "messages.thread_unread",
@@ -135,6 +140,8 @@ const MARKER_KEYS: &[&str] = &[
     "sending",
     "failed",
     "unconfirmed",
+    "bullet",
+    "quote",
 ];
 
 /// Border types a `type` key accepts (A6).
@@ -167,6 +174,10 @@ pub struct Markers {
     /// Drawn in place of the time of a send whose outcome is unknown: a timeout, a lost
     /// connection or a 5xx (D-07, D-18).
     pub unconfirmed: String,
+    /// The bullet of an unordered list item in a message.
+    pub bullet: String,
+    /// The gutter of a quote in a message, drawn before every row of it.
+    pub quote: String,
 }
 
 impl Default for Markers {
@@ -186,6 +197,8 @@ impl Default for Markers {
             sending: "\u{2026}".to_string(),
             failed: "!".to_string(),
             unconfirmed: "?".to_string(),
+            bullet: "\u{2022}".to_string(),
+            quote: "\u{2502}".to_string(),
         }
     }
 }
@@ -218,6 +231,8 @@ impl Markers {
             "sending" => &mut self.sending,
             "failed" => &mut self.failed,
             "unconfirmed" => &mut self.unconfirmed,
+            "bullet" => &mut self.bullet,
+            "quote" => &mut self.quote,
             _ => return None,
         };
         Some((slot, MAX_MARKER_WIDTH))
@@ -297,6 +312,16 @@ pub struct Theme {
     pub messages_code: Style,
     /// A link (`[text](url)`, `<url|text>`, a bare url).
     pub messages_link: Style,
+    /// The text of a heading (`# text` to `#### text`).
+    pub messages_heading: Style,
+    /// The gutter of a quote (`> text`).
+    pub messages_quote: Style,
+    /// The lines of a fenced code block.
+    pub messages_code_block: Style,
+    /// A horizontal rule (`---`).
+    pub messages_rule: Style,
+    /// The bullet, number or checkbox of a list item.
+    pub messages_list_marker: Style,
     /// The marker row under a thread's first message: the reply count and the last reply time.
     pub messages_thread: Style,
     /// The `[thread]` tag at the start of a reply that is also shown in the channel (the reply's text is italic).
@@ -404,6 +429,11 @@ impl Default for Theme {
             messages_strike: plain.add_modifier(Modifier::CROSSED_OUT),
             messages_code: plain.fg(Color::LightRed),
             messages_link: plain.fg(Color::Blue).add_modifier(Modifier::UNDERLINED),
+            messages_heading: plain.add_modifier(Modifier::BOLD),
+            messages_quote: plain.fg(Color::DarkGray),
+            messages_code_block: plain.fg(Color::LightRed),
+            messages_rule: plain.fg(Color::DarkGray),
+            messages_list_marker: plain.fg(Color::LightCyan),
             messages_thread: plain.fg(Color::Cyan),
             messages_thread_reply_hint: plain.fg(Color::Cyan).add_modifier(Modifier::BOLD),
             messages_thread_unread: plain.fg(Color::Red),
@@ -493,6 +523,11 @@ impl Theme {
             ("messages", "strike") => Some(&mut self.messages_strike),
             ("messages", "code") => Some(&mut self.messages_code),
             ("messages", "link") => Some(&mut self.messages_link),
+            ("messages", "heading") => Some(&mut self.messages_heading),
+            ("messages", "quote") => Some(&mut self.messages_quote),
+            ("messages", "code_block") => Some(&mut self.messages_code_block),
+            ("messages", "rule") => Some(&mut self.messages_rule),
+            ("messages", "list_marker") => Some(&mut self.messages_list_marker),
             ("messages", "thread") => Some(&mut self.messages_thread),
             ("messages", "thread_reply_hint") => Some(&mut self.messages_thread_reply_hint),
             ("messages", "thread_unread") => Some(&mut self.messages_thread_unread),
@@ -1057,8 +1092,8 @@ mod tests {
     fn every_element_is_themeable() {
         assert_eq!(
             ELEMENT_PATHS.len(),
-            75,
-            "17 chrome and border paths, the seventeen messages and thread elements, the two thread badge elements and the thread unread mark, the five help elements, the four context elements, the search match, the three results elements, the five reactions popup elements and the eleven picker elements, the four mention and channel elements and the five markdown elements"
+            80,
+            "17 chrome and border paths, the seventeen messages and thread elements, the two thread badge elements and the thread unread mark, the five help elements, the four context elements, the search match, the three results elements, the five reactions popup elements and the eleven picker elements, the four mention and channel elements the five markdown elements and the five block elements"
         );
         let mut toml = String::new();
         for (i, path) in ELEMENT_PATHS.iter().enumerate() {
@@ -1264,6 +1299,57 @@ mod tests {
                 .add_modifier
                 .contains(Modifier::UNDERLINED)
         );
+    }
+
+    #[test]
+    fn the_block_elements_have_defaults_and_are_themeable() {
+        let t = Theme::default();
+        assert!(t.messages_heading.add_modifier.contains(Modifier::BOLD));
+        for (name, style) in [
+            ("quote", t.messages_quote),
+            ("code_block", t.messages_code_block),
+            ("rule", t.messages_rule),
+            ("list_marker", t.messages_list_marker),
+        ] {
+            assert_ne!(style, t.messages_body, "{name} differs from the body");
+        }
+        // A theme that never heard of them keeps the defaults.
+        let (theme, out) = parse_str("[messages.body]\nfg = \"green\"\n");
+        assert!(out.is_empty(), "{out:?}");
+        assert_eq!(theme.messages_quote, t.messages_quote);
+        assert_eq!(theme.markers.bullet, "\u{2022}");
+        assert_eq!(theme.markers.quote, "\u{2502}");
+        // A partial override keeps the rest of the default.
+        let (theme, out) = parse_str(
+            "[messages.code_block]\nbg = \"#222222\"\n[messages.heading]\nfg = \"red\"\n\
+             [messages.quote]\nfg = \"cyan\"\n[messages.rule]\nfg = \"gray\"\n\
+             [messages.list_marker]\nfg = \"green\"\n",
+        );
+        assert!(out.is_empty(), "{out:?}");
+        assert_eq!(
+            theme.messages_code_block.bg,
+            Some(Color::Rgb(0x22, 0x22, 0x22))
+        );
+        assert_eq!(theme.messages_code_block.fg, t.messages_code_block.fg);
+        assert_eq!(theme.messages_heading.fg, Some(Color::Red));
+        assert!(theme.messages_heading.add_modifier.contains(Modifier::BOLD));
+        assert_eq!(theme.messages_quote.fg, Some(Color::Cyan));
+        assert_eq!(theme.messages_rule.fg, Some(Color::Gray));
+        assert_eq!(theme.messages_list_marker.fg, Some(Color::Green));
+    }
+
+    #[test]
+    fn the_bullet_and_quote_markers_follow_the_rules_of_the_other_markers() {
+        let (theme, out) = parse_str("[markers]\nbullet = \"*\"\nquote = \">\"\n");
+        assert!(out.is_empty(), "{out:?}");
+        assert_eq!(theme.markers.bullet, "*");
+        assert_eq!(theme.markers.quote, ">");
+        for key in ["bullet", "quote"] {
+            let (_, out) = parse_str(&format!("[markers]\n{key} = \"12345\"\n"));
+            assert_eq!(out.len(), 1, "{key} wider than four columns: {out:?}");
+            let (_, out) = parse_str(&format!("[markers]\n{key} = \"a\\u001bb\"\n"));
+            assert_eq!(out.len(), 1, "{key} that sanitizing would change: {out:?}");
+        }
     }
 
     #[test]
@@ -1653,8 +1739,8 @@ mod tests {
         }
         let m = Markers::default();
         toml.push_str(&format!(
-            "[markers]\nfold_open = {:?}\nfold_closed = {:?}\nunread = {:?}\ncursor = {:?}\nencrypted = {:?}\nchannel = {:?}\nprivate_group = {:?}\ndiscussion = {:?}\nteam = {:?}\ndirect_message = {:?}\nsending = {:?}\nfailed = {:?}\nunconfirmed = {:?}\n",
-            m.fold_open, m.fold_closed, m.unread, m.cursor, m.encrypted, m.channel, m.private_group, m.discussion, m.team, m.direct_message, m.sending, m.failed, m.unconfirmed
+            "[markers]\nfold_open = {:?}\nfold_closed = {:?}\nunread = {:?}\ncursor = {:?}\nencrypted = {:?}\nchannel = {:?}\nprivate_group = {:?}\ndiscussion = {:?}\nteam = {:?}\ndirect_message = {:?}\nsending = {:?}\nfailed = {:?}\nunconfirmed = {:?}\nbullet = {:?}\nquote = {:?}\n",
+            m.fold_open, m.fold_closed, m.unread, m.cursor, m.encrypted, m.channel, m.private_group, m.discussion, m.team, m.direct_message, m.sending, m.failed, m.unconfirmed, m.bullet, m.quote
         ));
         let (theme, out) = parse_str(&toml);
         assert!(out.is_empty(), "{out:?}\n{toml}");

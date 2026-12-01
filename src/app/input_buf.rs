@@ -269,19 +269,18 @@ impl InputBuffer {
         self.lines.iter().map(String::len).sum::<usize>() + self.lines.len() - 1
     }
 
-    /// What inline markdown finds in line `row` (nothing in a fence or a fenced block), and the
-    /// delimiter ranges of it that are hidden: all of them, except those of the construct the
-    /// cursor is in when `row` is the cursor's line.
+    /// What inline markdown finds in line `row` (nothing in a fenced block, fences included, which
+    /// `in_fence` says), and the delimiter ranges of it that are hidden: all of them, except those
+    /// of the construct the cursor is in when `row` is the cursor's line.
     fn markdown_of(
         &self,
         row: usize,
-        fenced: bool,
+        in_fence: bool,
     ) -> (crate::ui::markdown::Parsed, Vec<std::ops::Range<usize>>) {
-        let line = &self.lines[row];
-        if fenced || crate::ui::markdown::is_fence(line) {
+        if in_fence {
             return (crate::ui::markdown::Parsed::default(), Vec::new());
         }
-        let parsed = crate::ui::markdown::scan_line(line);
+        let parsed = crate::ui::markdown::scan_line(&self.lines[row]);
         let hidden = if row == self.row {
             parsed.hidden_away_from(self.col)
         } else {
@@ -290,21 +289,19 @@ impl InputBuffer {
         (parsed, hidden)
     }
 
-    /// True when line `row` is inside a fenced block that opened on an earlier line.
-    fn fenced_at(&self, row: usize) -> bool {
-        self.lines[..row]
-            .iter()
-            .filter(|l| crate::ui::markdown::is_fence(l))
-            .count()
-            % 2
-            == 1
+    /// The part of each line in a fenced block, by the rule a message uses (`ui::blocks`): a fence
+    /// that is never closed is no fence.
+    fn fence_roles(&self) -> Vec<crate::ui::blocks::Role> {
+        let lines: Vec<&str> = self.lines.iter().map(String::as_str).collect();
+        crate::ui::blocks::fence_roles(&lines)
     }
 
     /// The units of line `row`. A fenced block can open on an earlier line, so the backtick state
     /// comes from the lines above.
     fn line_units(&self, row: usize, view: &EmojiView) -> Vec<Unit> {
         let line = &self.lines[row];
-        let (_, hidden) = self.markdown_of(row, self.fenced_at(row));
+        let in_fence = self.fence_roles()[row] != crate::ui::blocks::Role::None;
+        let (_, hidden) = self.markdown_of(row, in_fence);
         if !line.contains(':') {
             return units_of(line, false, view, &hidden);
         }
@@ -322,14 +319,13 @@ impl InputBuffer {
 
     /// The units of every line with what markdown found in it.
     fn all_layout(&self, view: &EmojiView) -> Vec<(Vec<Unit>, crate::ui::markdown::Parsed)> {
+        let roles = self.fence_roles();
         let mut in_code = false;
-        let mut fenced = false;
         (0..self.lines.len())
             .map(|r| {
                 let line = &self.lines[r];
-                let is_fence = crate::ui::markdown::is_fence(line);
-                fenced ^= is_fence;
-                let (parsed, hidden) = self.markdown_of(r, fenced || is_fence);
+                let (parsed, hidden) =
+                    self.markdown_of(r, roles[r] != crate::ui::blocks::Role::None);
                 let units = units_of(line, in_code, view, &hidden);
                 in_code ^= line.matches('`').count() % 2 == 1;
                 (units, parsed)
@@ -1324,6 +1320,35 @@ mod tests {
             .map(|r| crate::ui::markdown::strip(r, &mut open).0)
             .collect();
         assert_eq!(clean, vec!["```", "*a*", "```", "*b*"]);
+    }
+
+    #[test]
+    fn a_fence_never_closed_in_the_draft_leaves_its_lines_styled() {
+        // The cursor is on the first line, so the span on the second has its delimiters hidden.
+        let b = at("```\n*a*", 0);
+        let rows = b.drawn_rows(20, &nv(), None);
+        let mut open = crate::ui::markdown::Open::default();
+        let shown: Vec<_> = rows
+            .iter()
+            .map(|r| crate::ui::markdown::strip(r, &mut open))
+            .collect();
+        assert_eq!(shown[0].0, "```");
+        assert_eq!(shown[1].0, "*a*".replace('*', "").as_str());
+        assert_eq!(shown[1].1, vec![bold(0..1)]);
+        // Closed, the same lines are as typed.
+        let closed = at("```\n*a*\n```", 0);
+        let rows = closed.drawn_rows(20, &nv(), None);
+        let mut open = crate::ui::markdown::Open::default();
+        assert_eq!(crate::ui::markdown::strip(&rows[1], &mut open).0, "*a*");
+        // Typing a list item shows it as typed.
+        assert_eq!(shown_text("- item"), "- item");
+        assert_eq!(shown_text("> quote"), "> quote");
+        assert_eq!(shown_text("## heading"), "## heading");
+    }
+
+    /// The first drawn row of a draft holding `text`, with its markers taken out.
+    fn shown_text(text: &str) -> String {
+        shown(&at(text, text.len()), 40).0
     }
 
     #[test]

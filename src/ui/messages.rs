@@ -1715,6 +1715,48 @@ mod tests {
     }
 
     #[test]
+    fn blocks_in_the_flow_are_drawn_and_the_row_model_agrees() {
+        let mut app = app_with_shortcodes(wrap::MessageLayout::Compact);
+        let room = RoomId("quiet".to_string());
+        app.messages
+            .get_mut(&room)
+            .expect("room")
+            .last_mut()
+            .expect("message")
+            .body = "> QQQQ\n- ZZZZ\n```\nWWWW\n```\n## HHHH".to_string();
+        let terminal = render_pane(&app);
+        let text = all_text(&terminal);
+        assert!(text.contains("\u{2502} QQQQ"), "{text}");
+        assert!(text.contains("\u{2022} ZZZZ"), "{text}");
+        assert!(text.contains("WWWW") && text.contains("HHHH"), "{text}");
+        assert!(
+            !text.contains("> QQQQ")
+                && !text.contains("- ZZZZ")
+                && !text.contains("```")
+                && !text.contains("##"),
+            "{text}"
+        );
+        // The quote, the item, the code line and the heading are four rows.
+        let starts = row_starts(&app, &room);
+        let msgs = &app.messages[&room];
+        let ctx = app.pane_row_ctx(&room, msgs);
+        let (width, _) = crate::app::messages::viewport(&app);
+        let last = msgs.len() - 1;
+        let joins = crate::ui::wrap::continuation_flags(msgs, &ctx);
+        let rows = crate::ui::wrap::block_lines(
+            &msgs[last],
+            last.checked_sub(1).map(|p| &msgs[p]),
+            joins[last],
+            width,
+            &ctx,
+        )
+        .1
+        .len();
+        assert_eq!(starts[msgs.len()] - starts[last], rows);
+        assert_eq!(rows, 4);
+    }
+
+    #[test]
     fn shortcodes_compact_52x20() {
         let app = app_with_shortcodes(wrap::MessageLayout::Compact);
         let terminal = render_pane(&app);

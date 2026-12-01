@@ -13,6 +13,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use unicode_width::UnicodeWidthStr;
 
+/// The columns an example is laid out in, whatever the overlay's width: it never wraps, so an
+/// example is drawn in as many rows as it is typed in, and a narrow overlay clips it on the right.
+const EXAMPLE_WIDTH: usize = 40;
+
 /// Draw the overlay over `area` when `app.help` is set.
 pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     let Some(offset) = app.help else {
@@ -36,12 +40,15 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
         })
         .max()
         .unwrap_or(0);
-    // The examples of the Markdown section are typed text on the left and the same text drawn on
-    // the right, so they have a column of their own.
+    // The examples of the Markdown section are typed text on the left and the same text drawn as a
+    // message draws it on the right, so they have a column of their own.
     let typed_width = lines
         .iter()
         .filter_map(|l| match l {
-            HelpLine::Markdown { typed } => Some(sanitize_line(typed).width()),
+            HelpLine::Markdown { source, line } => source
+                .lines()
+                .nth(*line)
+                .map(|typed| sanitize_line(typed).width()),
             _ => None,
         })
         .max()
@@ -65,18 +72,21 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
                     Span::styled(format!("  {}", sanitize_line(desc)), theme.help_desc),
                 ])
             }
-            HelpLine::Markdown { typed } => {
+            HelpLine::Markdown { source, line } => {
+                let typed = source.lines().nth(*line).unwrap_or_default();
                 let typed = sanitize_line(typed);
                 let pad = typed_width.saturating_sub(typed.width());
                 let mut spans = vec![Span::styled(
                     format!("{typed}{}  ", " ".repeat(pad)),
                     theme.help_key,
                 )];
-                spans.extend(crate::ui::markdown::drawn_spans(
-                    &typed,
-                    theme.help_desc,
-                    theme,
-                ));
+                // Row `line` of the drawn example; an example that draws in fewer rows than it
+                // is typed in (a fenced block) has nothing beside its later lines.
+                let drawn =
+                    crate::ui::wrap::markdown_rows(source, EXAMPLE_WIDTH, theme.help_desc, theme);
+                if let Some(row) = drawn.into_iter().nth(*line) {
+                    spans.extend(row);
+                }
                 Line::from(spans)
             }
             HelpLine::Blank => Line::default(),
@@ -235,5 +245,114 @@ mod tests {
             .map(|(x, _)| x)
             .expect("drawn code");
         assert_eq!(buffer[(drawn as u16, y as u16)].fg, Color::Indexed(5));
+    }
+
+    /// The row of the help overlay where the example typed as `source` starts.
+    fn scrolled_to(app: &mut crate::app::App, source: &str) {
+        let lines = crate::app::help::build(&app.keymap);
+        let at = lines
+            .iter()
+            .position(|l| matches!(l, crate::app::help::HelpLine::Markdown { source: s, line: 0 } if *s == source))
+            .expect("the example");
+        app.help = Some(at);
+    }
+
+    #[test]
+    fn the_block_examples_are_drawn_as_a_message_draws_them() {
+        use ratatui::style::Modifier;
+        let mut app = app_80x24();
+        scrolled_to(&mut app, "- item");
+        let out = render_to_string(&app, 80, 24);
+        let row_of = |typed: &str| {
+            out.lines()
+                .find(|l| l.contains(&format!("\u{2502}{typed}")))
+                .unwrap_or_else(|| panic!("{typed}: {out}"))
+                .to_string()
+        };
+        let after =
+            |row: &str, typed: &str| row[row.find(typed).unwrap() + typed.len()..].to_string();
+        assert!(after(&row_of("- item"), "- item").contains("\u{2022} item"));
+        assert!(after(&row_of("1. item"), "1. item").contains("1. item"));
+        assert!(after(&row_of("- [x] done"), "- [x] done").contains("[x] done"));
+        assert!(after(&row_of("> quote"), "> quote").contains("\u{2502} quote"));
+        let heading = row_of("# Heading");
+        assert!(after(&heading, "# Heading").contains("Heading"));
+        assert!(!after(&heading, "# Heading").contains('#'));
+        assert!(after(&row_of("---"), "---").contains("\u{2500}\u{2500}\u{2500}"));
+        // The fenced block is typed on three rows and drawn on one, beside the first.
+        let fence = row_of("```rust");
+        assert!(after(&fence, "```rust").contains("let x = 1;"), "{fence}");
+        let buffer = render_buffer(&app, 80, 24);
+        // The heading is bold, as a message draws it.
+        let y = out
+            .lines()
+            .position(|l| l.contains("\u{2502}# Heading"))
+            .unwrap();
+        let x = out
+            .lines()
+            .nth(y)
+            .unwrap()
+            .chars()
+            .position(|c| c == 'H')
+            .unwrap();
+        assert!(
+            buffer[(x as u16 + 2, y as u16)]
+                .modifier
+                .contains(Modifier::BOLD)
+                || buffer[(x as u16, y as u16)].symbol() == "H"
+        );
+    }
+
+    #[test]
+    fn the_block_examples_follow_the_marker_strings_and_the_theme() {
+        let mut app = app_with_config(
+            config_from_theme(
+                "[markers]\nbullet = \"*\"\nquote = \">\"\n[messages.list_marker]\nfg = 5\n",
+            ),
+            80,
+            24,
+        );
+        scrolled_to(&mut app, "- item");
+        let out = render_to_string(&app, 80, 24);
+        let row = out
+            .lines()
+            .find(|l| l.contains("\u{2502}- item"))
+            .expect("row");
+        assert!(
+            row.contains("- item") && row.matches('*').count() == 1,
+            "{row}"
+        );
+        let quote = out
+            .lines()
+            .find(|l| l.contains("\u{2502}> quote"))
+            .expect("row");
+        assert!(
+            quote.contains("> quote") && quote.matches('>').count() == 2,
+            "{quote}"
+        );
+        // The bullet is in the list marker colour.
+        let buffer = render_buffer(&app, 80, 24);
+        let y = out
+            .lines()
+            .position(|l| l.contains("\u{2502}- item"))
+            .unwrap();
+        let line: Vec<char> = out.lines().nth(y).unwrap().chars().collect();
+        let x = line.iter().rposition(|&c| c == '*').unwrap();
+        assert_eq!(buffer[(x as u16, y as u16)].fg, Color::Indexed(5));
+    }
+
+    #[test]
+    fn an_example_never_draws_in_more_rows_than_it_is_typed_in() {
+        // The overlay lays every example out at one fixed width, so this holds at any size of it.
+        let theme = crate::config::Theme::default();
+        for source in crate::app::help::MARKDOWN_EXAMPLES {
+            let rows = crate::ui::wrap::markdown_rows(
+                source,
+                super::EXAMPLE_WIDTH,
+                theme.help_desc,
+                &theme,
+            );
+            assert!(rows.len() <= source.lines().count(), "{source:?}");
+        }
     }
 }
