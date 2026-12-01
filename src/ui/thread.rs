@@ -211,6 +211,36 @@ mod tests {
     }
 
     #[test]
+    fn markdown_in_a_thread_reply_is_drawn_without_its_delimiters() {
+        let mut app = app_with_thread(160, 24);
+        let thread = app.thread.as_mut().expect("thread");
+        let reply = thread
+            .messages
+            .iter_mut()
+            .find(|m| m.id == "2")
+            .expect("reply");
+        reply.body = "take **QQQQ** and `ZZZZ`".to_string();
+        let buffer = render_buffer(&app, 160, 24);
+        let pane: Vec<(u16, u16)> = (80..160)
+            .flat_map(|x| (0..24).map(move |y| (x, y)))
+            .collect();
+        let cells_of = |c: &str| -> Vec<(u16, u16)> {
+            pane.iter()
+                .copied()
+                .filter(|&(x, y)| buffer[(x, y)].symbol() == c)
+                .collect()
+        };
+        assert!(cells_of("*").is_empty() && cells_of("`").is_empty());
+        let bold = cells_of("Q");
+        assert_eq!(bold.len(), 4, "{bold:?}");
+        assert!(
+            bold.iter()
+                .all(|&(x, y)| buffer[(x, y)].modifier.contains(Modifier::BOLD))
+        );
+        assert_eq!(cells_of("Z").len(), 4);
+    }
+
+    #[test]
     fn the_thread_pane_mention_stays_styled_on_the_cursor_row() {
         let mut app = app_with_thread(160, 24);
         app.focus = Focus::Thread;
@@ -251,6 +281,29 @@ mod tests {
         assert!(out.contains("a thread reply"), "{out}");
         assert!(out.contains("Input"), "the room bar stays: {out}");
         insta::assert_snapshot!(out);
+    }
+
+    #[test]
+    fn markdown_in_the_thread_reply_bar_is_drawn_styled_without_its_delimiters() {
+        let mut app = app_with_thread(160, 24);
+        app.focus = Focus::Thread;
+        press(&mut app, "isee **QQQQ** and `ZZZZ` now");
+        let buffer = render_buffer(&app, 160, 24);
+        let bar = app.areas().thread_input.expect("the thread bar");
+        let row: Vec<_> = (bar.x + 1..bar.right() - 1)
+            .map(|x| &buffer[(x, bar.y + 1)])
+            .collect();
+        let shown: String = row.iter().map(|c| c.symbol()).collect();
+        assert!(shown.starts_with("see QQQQ and ZZZZ now"), "{shown:?}");
+        let q: Vec<_> = row.iter().filter(|c| c.symbol() == "Q").collect();
+        assert_eq!(q.len(), 4);
+        assert!(q.iter().all(|c| c.modifier.contains(Modifier::BOLD)));
+        let z: Vec<_> = row.iter().filter(|c| c.symbol() == "Z").collect();
+        assert!(
+            z.iter()
+                .all(|c| c.fg == app.theme.messages_code.fg.unwrap())
+        );
+        assert_eq!(app.input.text(), "see **QQQQ** and `ZZZZ` now");
     }
 
     #[test]

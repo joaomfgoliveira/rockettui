@@ -20,7 +20,36 @@ pub enum HelpLine {
         keys: String,
         desc: String,
     },
+    /// An example of inline markdown: `typed` is the text as written, and the overlay draws it
+    /// beside itself as it looks in a message (`ui::markdown`), in the live theme.
+    Markdown {
+        typed: String,
+    },
     Blank,
+}
+
+/// The heading of the section on inline markdown, which `:markdown` scrolls to.
+pub const MARKDOWN_HEADING: &str = "Markdown (type it as shown on the left)";
+
+/// What the section shows: text as typed, drawn beside it as it looks once sent. Built into the app
+/// and drawn by the same scanner as a message, so it cannot drift from what messages do.
+pub const MARKDOWN_EXAMPLES: &[&str] = &[
+    "*bold*  or  **bold**",
+    "_italic_  or  __italic__",
+    "~strike~  or  ~~strike~~",
+    "`code`",
+    "[text](https://example.com)",
+    "<https://example.com|text>",
+    "https://example.com",
+    "*bold _and italic_*",
+    "\\*  (a literal star)",
+];
+
+/// The index of the heading of the Markdown section in `lines`.
+pub fn markdown_section(lines: &[HelpLine]) -> Option<usize> {
+    lines
+        .iter()
+        .position(|l| matches!(l, HelpLine::Heading(h) if h == MARKDOWN_HEADING))
 }
 
 /// The short description of each bindable action name. A test keeps it complete.
@@ -232,6 +261,11 @@ pub fn build(keymap: &Keymap) -> Vec<HelpLine> {
             desc: desc.to_string(),
         });
     }
+    lines.push(HelpLine::Blank);
+    lines.push(HelpLine::Heading(MARKDOWN_HEADING.to_string()));
+    lines.extend(MARKDOWN_EXAMPLES.iter().map(|typed| HelpLine::Markdown {
+        typed: (*typed).to_string(),
+    }));
     lines.push(HelpLine::Blank);
     lines.push(HelpLine::Heading("Commands".to_string()));
     for def in COMMANDS {

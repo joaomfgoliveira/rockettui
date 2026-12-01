@@ -77,30 +77,30 @@ fn reply_title(target: &InputTarget) -> String {
     }
 }
 
-/// One drawn draft row as spans: the draft style, with each mention or channel reference of
-/// `marks` (byte ranges of `row`, from `mention::strip`) in its kind's style over it.
-fn mention_spans(
+/// One drawn draft row as spans: the draft style, with each style and mention of `marks` (byte
+/// ranges of `row`, from `markdown::strip`) laid over it as in a message.
+fn marked_spans(
     row: String,
-    marks: &[(std::ops::Range<usize>, crate::ui::mention::Kind)],
+    marks: &[(std::ops::Range<usize>, crate::ui::markdown::Mark)],
     theme: &crate::config::Theme,
 ) -> Vec<Span<'static>> {
     let base = theme.input_text;
-    let mut spans = Vec::new();
-    let mut at = 0;
-    for (range, kind) in marks {
-        if range.start > at {
-            spans.push(Span::styled(row[at..range.start].to_string(), base));
-        }
-        spans.push(Span::styled(
-            row[range.start..range.end].to_string(),
-            base.patch(kind.style(theme)),
-        ));
-        at = range.end;
+    if marks.is_empty() {
+        return vec![Span::styled(row, base)];
     }
-    if at < row.len() || spans.is_empty() {
-        spans.push(Span::styled(row[at..].to_string(), base));
-    }
-    spans
+    let mut cuts: Vec<usize> = marks
+        .iter()
+        .flat_map(|(r, _)| [r.start, r.end])
+        .chain([0, row.len()])
+        .collect();
+    cuts.sort_unstable();
+    cuts.dedup();
+    cuts.windows(2)
+        .map(|w| {
+            let style = crate::ui::markdown::piece_style(marks, w[0], w[1], base, theme);
+            Span::styled(row[w[0]..w[1]].to_string(), style)
+        })
+        .collect()
 }
 
 /// Draw one bar. `live` is true when the bar shows the text being edited: only that one takes the
@@ -130,15 +130,15 @@ fn bar(
             let mut inside = false;
             // The mentions of the rows above the first drawn one still decide whether a token is
             // open at its top, so every row goes through `strip` and only then is cut to the view.
-            let mut open = None;
+            let mut open = crate::ui::markdown::Open::default();
             let rows: Vec<Line> = buffer
                 .drawn_rows(inner.width, &view, app.own_username.as_deref())
                 .into_iter()
-                .map(|row| crate::ui::mention::strip(&row, &mut open))
+                .map(|row| crate::ui::markdown::strip(&row, &mut open))
                 .skip(top)
                 .take(usize::from(inner.height))
                 .map(|(row, marks)| {
-                    let spans = mention_spans(row, &marks, &app.theme);
+                    let spans = marked_spans(row, &marks, &app.theme);
                     let spans = expand(spans, app.theme.messages_custom_emoji, &mut inside);
                     Line::from(spans).style(app.theme.input_text)
                 })
@@ -297,6 +297,31 @@ mod tests {
         // The plain words keep the draft style, and the buffer holds exactly what was typed.
         assert_eq!(cells[0].1, Color::Reset);
         assert_eq!(app.input.text(), "hi @bob and @me see #dev ");
+    }
+
+    #[test]
+    fn markdown_in_the_draft_is_drawn_styled_and_follows_the_cursor() {
+        let mut app = app_80x24();
+        press(&mut app, "<C-w>jisay *QQQQ* now");
+        // The cursor is after `now`: the delimiters are hidden and the word is bold.
+        let cells = draft_fgs(&app, 80);
+        let shown: String = cells.iter().map(|c| c.0.as_str()).collect();
+        assert!(shown.starts_with("say QQQQ now"), "{shown:?}");
+        assert_eq!(app.input.text(), "say *QQQQ* now");
+        let buffer = render_buffer(&app, 80, 24);
+        let bar = app.areas().input;
+        let bold: Vec<u16> = (bar.x..bar.x + bar.width)
+            .filter(|&x| {
+                let c = &buffer[(x, bar.y + 1)];
+                c.symbol() == "Q" && c.modifier.contains(ratatui::style::Modifier::BOLD)
+            })
+            .collect();
+        assert_eq!(bold.len(), 4, "{bold:?}");
+        // Moving the cursor into the word shows the delimiters, still styled.
+        press(&mut app, "<Left><Left><Left><Left><Left>");
+        let cells = draft_fgs(&app, 80);
+        let shown: String = cells.iter().map(|c| c.0.as_str()).collect();
+        assert!(shown.starts_with("say *QQQQ* now"), "{shown:?}");
     }
 
     #[test]
