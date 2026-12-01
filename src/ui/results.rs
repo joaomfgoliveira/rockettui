@@ -206,6 +206,25 @@ mod tests {
     }
 
     #[test]
+    fn a_table_in_a_result_is_drawn_without_its_syntax() {
+        let mut app = app_80x24();
+        open(&mut app, 3);
+        app.results.as_mut().expect("results").messages[0].body =
+            "| QQQQ | WWWW |\n|---|---|\n| ZZZZ | VVVV |".to_string();
+        let buffer = render_buffer(&app, 80, 24);
+        let pane: Vec<(u16, u16)> = (28..80)
+            .flat_map(|x| (0..24).map(move |y| (x, y)))
+            .collect();
+        let count = |c: &str| {
+            pane.iter()
+                .filter(|&&(x, y)| buffer[(x, y)].symbol() == c)
+                .count()
+        };
+        assert_eq!(count("|"), 0);
+        assert_eq!((count("Q"), count("Z")), (4, 4));
+    }
+
+    #[test]
     fn a_custom_emoji_in_a_result_shows_its_image_and_the_list_asks_for_it() {
         use crate::app::emoji::{CustomEmojis, Graphics, ImageState};
         let mut app = app_80x24();

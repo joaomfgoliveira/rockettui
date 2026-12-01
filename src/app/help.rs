@@ -53,7 +53,20 @@ pub const MARKDOWN_EXAMPLES: &[&str] = &[
     "# Heading",
     "---",
     "```rust\nlet x = 1;\n```",
+    "| Item | Qty |\n|:-----|----:|\n| apple | 3 |",
 ];
+
+/// The columns an example is laid out in, whatever the overlay's width: it never wraps, and a narrow
+/// overlay clips it on the right.
+pub const EXAMPLE_WIDTH: usize = 40;
+
+/// The rows `source` is drawn in. An example takes as many overlay rows as the larger of its typed
+/// and its drawn rows (a table is typed on three and drawn on five). The count does not depend on
+/// the theme, so the default one is used.
+fn drawn_rows(source: &str) -> usize {
+    let theme = crate::config::Theme::default();
+    crate::ui::wrap::markdown_rows(source, EXAMPLE_WIDTH, theme.help_desc, &theme).len()
+}
 
 /// The index of the heading of the Markdown section in `lines`.
 pub fn markdown_section(lines: &[HelpLine]) -> Option<usize> {
@@ -274,7 +287,8 @@ pub fn build(keymap: &Keymap) -> Vec<HelpLine> {
     lines.push(HelpLine::Blank);
     lines.push(HelpLine::Heading(MARKDOWN_HEADING.to_string()));
     for source in MARKDOWN_EXAMPLES {
-        lines.extend((0..source.lines().count()).map(|line| HelpLine::Markdown { source, line }));
+        let rows = source.lines().count().max(drawn_rows(source));
+        lines.extend((0..rows).map(|line| HelpLine::Markdown { source, line }));
     }
     lines.push(HelpLine::Blank);
     lines.push(HelpLine::Heading("Commands".to_string()));

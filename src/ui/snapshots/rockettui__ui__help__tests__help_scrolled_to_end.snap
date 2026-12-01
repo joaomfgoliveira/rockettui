@@ -3,14 +3,14 @@ source: src/ui/help.rs
 expression: out
 ---
 ┏ Rooms ━━━━━━━━━━━━━━━━━━━┓┌ Help (q to close) ───────────────────────────────┐
-┃  Unread                  ┃│1. item                      1. item              │
-┃> * #general              ┃│- [x] done                   [x] done             │
-┃  * &dev-team             ┃│> quote                      │ quote              │
-┃  * @alice                ┃│# Heading                    Heading              │
-┃  Folders                 ┃│---                          ─────────────────────│
-┃  ▾ Work (1)              ┃│```rust                      let x = 1;           │
-┃      ~design-review      ┃│let x = 1;                                        │
-┃      +platform           ┃│```                                               │
+┃  Unread                  ┃│```rust                      let x = 1;           │
+┃> * #general              ┃│let x = 1;                                        │
+┃  * &dev-team             ┃│```                                               │
+┃  * @alice                ┃│| Item | Qty |               ┌───────┬─────┐      │
+┃  Folders                 ┃│|:-----|----:|               │ Item  │ Qty │      │
+┃  ▾ Work (1)              ┃│| apple | 3 |                ├───────┼─────┤      │
+┃      ~design-review      ┃│                             │ apple │   3 │      │
+┃      +platform           ┃│                             └───────┴─────┘      │
 ┃  ▾ People (1)            ┃│                                                  │
 ┃  Recent                  ┃│Commands                                          │
 ┃    #random               ┃│:q :quit           quit (warns once if messages ar│

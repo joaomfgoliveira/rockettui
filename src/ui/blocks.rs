@@ -14,6 +14,8 @@
 //!   blank line or any other line ends the list.
 //! - A fence is three or more backticks and only an optional language, at least one body line and
 //!   a closing line of the same number of backticks. A fence never closed is not a fence.
+//! - A table is a closed row (it starts and ends with `|`), a delimiter row (`|:--|:-:|--:|`) and
+//!   any number of closed rows; any other line ends it. `cells` splits a row.
 //!
 //! Pure: no IO. How a block is drawn is for `ui::wrap`; the text itself is never changed.
 
@@ -36,6 +38,26 @@ pub enum Kind {
     Code,
     /// A line that opens or closes a fenced block: not drawn.
     Fence,
+    /// A line of a table; the layout reads the lines of one table together.
+    Table(TableLine),
+}
+
+/// Which line of a table a line is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TableLine {
+    Header,
+    /// The delimiter row, with the alignment of each column.
+    Delimiter(Vec<Align>),
+    Row,
+}
+
+/// The alignment of a table column.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Align {
+    #[default]
+    Left,
+    Center,
+    Right,
 }
 
 /// The marker of a list item.
@@ -210,6 +232,85 @@ fn is_rule(line: &str) -> bool {
     t.len() >= 3 && t.bytes().all(|b| b == b'-')
 }
 
+/// The cells of `line` when it is a closed table row: it starts with `|` and ends with a `|` that is
+/// not escaped, with at least one cell between. A cell is the text between two pipes, trimmed, with
+/// `\|` turned into `|`. Anything else is `None`.
+pub fn cells(line: &str) -> Option<Vec<String>> {
+    let line = line.trim_end_matches([' ', '\t']);
+    let mut chars = line.chars().peekable();
+    if chars.next() != Some('|') {
+        return None;
+    }
+    let mut cells = Vec::new();
+    let mut cell = String::new();
+    let mut closed = true;
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if chars.peek() == Some(&'|') => {
+                chars.next();
+                cell.push('|');
+                closed = false;
+            }
+            '|' => {
+                cells.push(cell.trim_matches([' ', '\t']).to_string());
+                cell.clear();
+                closed = true;
+            }
+            _ => {
+                cell.push(c);
+                closed = false;
+            }
+        }
+    }
+    (closed && !cells.is_empty()).then_some(cells)
+}
+
+/// The alignments of `line` when it is a delimiter row: a closed row whose every cell is dashes with
+/// an optional `:` at either end. `:--` is left, `:-:` centre, `--:` right, and no colon is left.
+pub fn delimiter_aligns(line: &str) -> Option<Vec<Align>> {
+    cells(line)?
+        .iter()
+        .map(|cell| {
+            let left = cell.starts_with(':');
+            let right = cell.ends_with(':') && cell.len() > 1;
+            let dashes = cell.trim_start_matches(':').trim_end_matches(':');
+            (!dashes.is_empty() && dashes.bytes().all(|b| b == b'-')).then_some(
+                match (left, right) {
+                    (true, true) => Align::Center,
+                    (false, true) => Align::Right,
+                    _ => Align::Left,
+                },
+            )
+        })
+        .collect()
+}
+
+/// The part of each line in a table, if any: a closed row followed by a delimiter row, then closed
+/// rows until a line that is not one. Lines of a fenced block are never part of a table.
+fn table_lines(lines: &[&str], roles: &[Role]) -> Vec<Option<TableLine>> {
+    let mut tables = vec![None; lines.len()];
+    let mut i = 0;
+    while i < lines.len() {
+        let delimiter =
+            (i + 1 < lines.len() && roles[i] == Role::None && roles[i + 1] == Role::None)
+                .then(|| cells(lines[i]).and_then(|_| delimiter_aligns(lines[i + 1])))
+                .flatten();
+        let Some(aligns) = delimiter else {
+            i += 1;
+            continue;
+        };
+        tables[i] = Some(TableLine::Header);
+        tables[i + 1] = Some(TableLine::Delimiter(aligns));
+        let mut j = i + 2;
+        while j < lines.len() && roles[j] == Role::None && cells(lines[j]).is_some() {
+            tables[j] = Some(TableLine::Row);
+            j += 1;
+        }
+        i = j;
+    }
+    tables
+}
+
 /// The kind of every line of `text`, with the byte range of each line's content.
 pub fn parse(text: &str) -> Vec<BlockLine> {
     let mut starts = Vec::new();
@@ -222,15 +323,17 @@ pub fn parse(text: &str) -> Vec<BlockLine> {
         })
         .collect();
     let roles = fence_roles(&lines);
+    let tables = table_lines(&lines, &roles);
     let mut out = Vec::with_capacity(lines.len());
     // The indents of the list being read, which is over at the first line that is not an item.
     let mut indents: Vec<usize> = Vec::new();
     for (i, line) in lines.iter().enumerate() {
         let whole = starts[i]..starts[i] + line.len();
-        let (kind, content) = match roles[i] {
-            Role::Open | Role::Close => (Kind::Fence, whole.clone()),
-            Role::Body => (Kind::Code, whole.clone()),
-            Role::None => classify(line, starts[i], &mut indents),
+        let (kind, content) = match (&roles[i], &tables[i]) {
+            (Role::Open | Role::Close, _) => (Kind::Fence, whole.clone()),
+            (Role::Body, _) => (Kind::Code, whole.clone()),
+            (Role::None, Some(table)) => (Kind::Table(table.clone()), whole.clone()),
+            (Role::None, None) => classify(line, starts[i], &mut indents),
         };
         if !matches!(kind, Kind::Item { .. }) {
             indents.clear();
@@ -580,5 +683,146 @@ mod tests {
         assert_eq!(&text[parsed[1].content.clone()], "é");
         assert_eq!(&text[parsed[2].content.clone()], "é");
         assert_eq!(parsed[2].content.end, text.len());
+    }
+
+    // Tables.
+
+    fn cells_of(line: &str) -> Option<Vec<String>> {
+        cells(line)
+    }
+
+    #[test]
+    fn a_closed_row_is_split_at_unescaped_pipes_and_trimmed() {
+        let want = |v: &[&str]| Some(v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(cells_of("| a | b |"), want(&["a", "b"]));
+        assert_eq!(cells_of("|a|b|"), want(&["a", "b"]));
+        assert_eq!(cells_of("|  spaced  out  |"), want(&["spaced  out"]));
+        assert_eq!(cells_of("| a |  |"), want(&["a", ""]));
+        assert_eq!(cells_of("||"), want(&[""]));
+        assert_eq!(cells_of("| a | b |   "), want(&["a", "b"]));
+        // An escaped pipe is part of the cell.
+        assert_eq!(
+            cells_of(r"| pipe \| inside | x |"),
+            want(&["pipe | inside", "x"])
+        );
+        // Other backslashes are left for the inline pass.
+        assert_eq!(cells_of(r"| \*a\* |"), want(&[r"\*a\*"]));
+    }
+
+    #[test]
+    fn a_row_that_is_not_closed_is_not_a_row() {
+        for line in [
+            "|", "| a", "| a | b", "a | b |", " | a |", "", "text", r"| a \|",
+        ] {
+            assert_eq!(cells_of(line), None, "{line:?}");
+        }
+    }
+
+    #[test]
+    fn a_delimiter_row_is_dashes_with_optional_colons() {
+        use Align::*;
+        assert_eq!(delimiter_aligns("|---|---|"), Some(vec![Left, Left]));
+        assert_eq!(
+            delimiter_aligns("|:-----|:---:|------:|"),
+            Some(vec![Left, Center, Right])
+        );
+        assert_eq!(
+            delimiter_aligns("| :-- | :-: | --: |"),
+            Some(vec![Left, Center, Right])
+        );
+        assert_eq!(delimiter_aligns("|-|"), Some(vec![Left]));
+        for line in [
+            "|--x--|",
+            "| |",
+            "|::|",
+            "|:|",
+            "|---",
+            "--|--|--",
+            "| a | b |",
+            "||",
+        ] {
+            assert_eq!(delimiter_aligns(line), None, "{line:?}");
+        }
+    }
+
+    fn table(text: &str) -> Vec<Option<TableLine>> {
+        parse(text)
+            .into_iter()
+            .map(|b| match b.kind {
+                Kind::Table(t) => Some(t),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_header_a_delimiter_row_and_rows_are_a_table() {
+        use Align::*;
+        assert_eq!(
+            table("| a | b |\n|:-:|--:|\n| 1 | 2 |\n| 3 | 4 |"),
+            vec![
+                Some(TableLine::Header),
+                Some(TableLine::Delimiter(vec![Center, Right])),
+                Some(TableLine::Row),
+                Some(TableLine::Row)
+            ]
+        );
+        // A table may have no rows.
+        assert_eq!(table("| a |\n|---|").len(), 2);
+        assert!(table("| a |\n|---|").iter().all(Option::is_some));
+    }
+
+    #[test]
+    fn what_is_not_a_table_stays_a_paragraph() {
+        // No delimiter row.
+        assert_eq!(table("| no | delimiter |\n| a | b |"), vec![None, None]);
+        // No leading pipe.
+        assert_eq!(
+            table("a | b |\n--|--|--\nx | y | z"),
+            vec![None, None, None]
+        );
+        // A delimiter row alone, or a header that is not closed.
+        assert_eq!(table("|---|"), vec![None]);
+        assert_eq!(table("| a\n|---|"), vec![None, None]);
+        assert_eq!(
+            kinds("| no | delimiter |\n| a | b |"),
+            vec![Kind::Paragraph; 2]
+        );
+    }
+
+    #[test]
+    fn a_table_ends_at_the_first_line_that_is_not_a_closed_row() {
+        let t = table("| a |\n|---|\n| 1 |\n\n| x |");
+        assert_eq!(
+            t,
+            vec![
+                Some(TableLine::Header),
+                Some(TableLine::Delimiter(vec![Align::Left])),
+                Some(TableLine::Row),
+                None,
+                None
+            ]
+        );
+        // A row that is not closed ends it too.
+        assert_eq!(table("| a |\n|---|\n| 1 |\n| 2")[3], None);
+    }
+
+    #[test]
+    fn a_table_is_never_inside_a_fenced_block_and_other_blocks_are_unchanged() {
+        let t = table("```\n| a |\n|---|\n| 1 |\n```");
+        assert!(t.iter().all(Option::is_none), "{t:?}");
+        let text = "- item\n| a |\n|---|\n> quote\n# head";
+        assert_eq!(
+            kinds(text),
+            vec![
+                bullet(0),
+                Kind::Table(TableLine::Header),
+                Kind::Table(TableLine::Delimiter(vec![Align::Left])),
+                Kind::Quote,
+                Kind::Heading
+            ]
+        );
+        // A table ends a list, and its lines are whole-line contents.
+        assert_eq!(contents("| a |\n|---|"), vec!["| a |", "|---|"]);
     }
 }

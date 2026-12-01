@@ -1346,6 +1346,30 @@ mod tests {
         assert_eq!(shown_text("## heading"), "## heading");
     }
 
+    #[test]
+    fn a_table_in_the_draft_is_shown_as_typed() {
+        // Typing a header, a delimiter row and a row: each line as typed, nothing drawn as a table.
+        for line in ["| a | b |", "|:--|--:|", "| 1 | 2 |"] {
+            assert_eq!(shown_text(line), line);
+        }
+        let b = at("| a | b |\n|:-:|--:|\n| 1 | 2 |", 0);
+        let rows = b.drawn_rows(40, &nv(), None);
+        let mut open = crate::ui::markdown::Open::default();
+        let clean: Vec<String> = rows
+            .iter()
+            .map(|r| crate::ui::markdown::strip(r, &mut open).0)
+            .collect();
+        assert_eq!(clean, vec!["| a | b |", "|:-:|--:|", "| 1 | 2 |"]);
+        // Only inline markdown is styled: the bold cell loses its stars away from the cursor.
+        let styled = at("| *a* | b |", 12);
+        assert_eq!(shown(&styled, 40).0, "| a | b |");
+        // A table inside a fenced block of the draft is not styled at all.
+        let fenced = at("```\n| *a* |\n|---|\n```", 0);
+        let rows = fenced.drawn_rows(40, &nv(), None);
+        let mut open = crate::ui::markdown::Open::default();
+        assert_eq!(crate::ui::markdown::strip(&rows[1], &mut open).0, "| *a* |");
+    }
+
     /// The first drawn row of a draft holding `text`, with its markers taken out.
     fn shown_text(text: &str) -> String {
         shown(&at(text, text.len()), 40).0
