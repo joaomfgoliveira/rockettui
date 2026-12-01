@@ -187,6 +187,11 @@ const IMAGE_ACTION: (&str, &str) = ("show_image", "show its image full size");
 /// a real action.
 const OPEN_ACTION: (&str, &str) = ("open_attachment", "open its attachment in your program");
 
+/// The open-link action: listed on a message that has a link that may be opened, after the
+/// open-attachment action and before the jumps (`lines` places it). A test checks the name is a real
+/// action.
+const LINK_ACTION: (&str, &str) = ("open_link", "open a link in your program");
+
 /// The thread list action: listed with the thread actions, on a message that has a thread and in
 /// the thread pane. It is about the room, not the message, but the popup has no room for it on
 /// every message. A test checks the name is a real action.
@@ -301,6 +306,9 @@ pub fn lines(app: &App) -> Context {
     }
     if is_message && crate::app::open::has_attachment_under_cursor(app) {
         message_actions.push(OPEN_ACTION);
+    }
+    if is_message && crate::app::links::has_link_under_cursor(app) {
+        message_actions.push(LINK_ACTION);
     }
     // What the next press of `play_video` does, when the message has a video the client may fetch.
     if is_message && let Some(desc) = crate::app::video::next_step(app) {
@@ -853,6 +861,82 @@ mod tests {
     #[test]
     fn the_open_attachment_action_is_a_real_described_action() {
         let (name, desc) = OPEN_ACTION;
+        assert!(ACTION_NAMES.contains(&name));
+        assert!(!desc.is_empty());
+        assert!(
+            crate::app::help::DESCRIPTIONS
+                .iter()
+                .any(|(n, _)| *n == name),
+            "{name} has no help description"
+        );
+    }
+
+    /// `messages_app` with `body` as the text of its message.
+    fn with_body(app: &mut App, body: &str) {
+        let room = app.current_room.clone().unwrap();
+        app.messages.get_mut(&room).unwrap()[0].body = body.to_string();
+    }
+
+    #[test]
+    fn a_message_with_a_link_lists_opening_it_before_the_jumps() {
+        let mut app = messages_app("someone-else", SendState::Sent);
+        with_body(&mut app, "see [docs](https://example.com/d)");
+        let ctx = lines(&app);
+        let at = descs(&ctx)
+            .iter()
+            .position(|d| *d == "open a link in your program")
+            .expect("a row for a link");
+        assert_eq!(ctx.rows[at].keys, "gx");
+        let jump = descs(&ctx)
+            .iter()
+            .position(|d| *d == "jump to the oldest message")
+            .unwrap();
+        assert!(at < jump);
+    }
+
+    #[test]
+    fn no_open_link_row_without_an_openable_link_or_off_a_message() {
+        let has = |app: &App| descs(&lines(app)).contains(&"open a link in your program");
+        let mut app = messages_app("someone-else", SendState::Sent);
+        with_body(&mut app, "plain words");
+        assert!(!has(&app), "no link at all");
+        with_body(&mut app, "[x](javascript:alert(1))");
+        assert!(!has(&app), "a link that may not be opened is not listed");
+        with_body(&mut app, "https://example.com");
+        assert!(has(&app));
+        app.focus = Focus::Input;
+        assert!(!has(&app));
+        app.focus = Focus::Sidebar;
+        assert!(!has(&app));
+    }
+
+    #[test]
+    fn open_link_row_follows_the_live_keymap() {
+        let row_keys = |src: &str| {
+            let configured = app_with_config(config_from_keymap(src), 80, 24);
+            let mut app = messages_app_in(configured, "someone-else", SendState::Sent);
+            with_body(&mut app, "https://example.com");
+            lines(&app)
+                .rows
+                .iter()
+                .find(|r| r.desc == "open a link in your program")
+                .map(|r| r.keys.clone())
+        };
+        assert_eq!(
+            row_keys("[normal]\n\"L\" = \"open_link\"\n").as_deref(),
+            Some("L gx"),
+            "every key, sorted"
+        );
+        assert_eq!(
+            row_keys("[normal]\n\"gx\" = \"none\"\n"),
+            None,
+            "an action with no key bound is left out"
+        );
+    }
+
+    #[test]
+    fn the_open_link_action_is_a_real_described_action() {
+        let (name, desc) = LINK_ACTION;
         assert!(ACTION_NAMES.contains(&name));
         assert!(!desc.is_empty());
         assert!(

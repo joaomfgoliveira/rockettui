@@ -115,6 +115,15 @@ impl Styles {
     }
 }
 
+/// A link found in a text: the bytes that are drawn as its text and the bytes of its target. For
+/// `[text](url)` they are the label and the href, for `<url|text>` the title and the href, and for
+/// `[](url)` and a bare url both are the url.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkRef {
+    pub text: Range<usize>,
+    pub target: Range<usize>,
+}
+
 /// What `scan` found, as byte ranges of the scanned text.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Parsed {
@@ -126,9 +135,19 @@ pub struct Parsed {
     /// The whole extent of each construct that hides delimiters, from its opening delimiter to the
     /// end of its closing one. The draft shows a construct's delimiters while the cursor is in it.
     pub groups: Vec<Range<usize>>,
+    /// The links, in the order of their text.
+    pub links: Vec<LinkRef>,
 }
 
 impl Parsed {
+    /// The text of `range` of `text` as it is drawn: its hidden delimiters taken out.
+    pub fn drawn(&self, text: &str, range: &Range<usize>) -> String {
+        text.char_indices()
+            .filter(|(at, _)| range.contains(at) && !self.is_hidden(*at))
+            .map(|(_, c)| c)
+            .collect()
+    }
+
     /// True when the text has nothing to style or hide.
     pub fn is_empty(&self) -> bool {
         self.spans.is_empty() && self.hidden.is_empty()
@@ -188,12 +207,17 @@ pub fn scan(text: &str) -> Parsed {
                 .extend(found.hidden.into_iter().map(|r| shift(r, base)));
             out.groups
                 .extend(found.groups.into_iter().map(|r| shift(r, base)));
+            out.links.extend(found.links.into_iter().map(|l| LinkRef {
+                text: shift(l.text, base),
+                target: shift(l.target, base),
+            }));
         }
         base += line.len() + 1;
     }
     out.spans.sort_by_key(|(r, _)| r.start);
     out.hidden.sort_by_key(|r| r.start);
     out.groups.sort_by_key(|r| r.start);
+    out.links.sort_by_key(|l| l.text.start);
     out
 }
 
@@ -207,6 +231,7 @@ pub fn scan_line(line: &str) -> Parsed {
         out.spans.sort_by_key(|(r, _)| r.start);
         out.hidden.sort_by_key(|r| r.start);
         out.groups.sort_by_key(|r| r.start);
+        out.links.sort_by_key(|l| l.text.start);
     }
     out
 }
@@ -418,10 +443,18 @@ impl<'a> Scanner<'a> {
             out.hidden.push(i..href_start);
             out.hidden.push(href_end..href_end + 1);
             out.spans.push((href_start..href_end, Style::Link));
+            out.links.push(LinkRef {
+                text: href_start..href_end,
+                target: href_start..href_end,
+            });
         } else {
             out.hidden.push(i..i + 1);
             out.hidden.push(label_end..href_end + 1);
             out.spans.push((i + 1..label_end, Style::Link));
+            out.links.push(LinkRef {
+                text: i + 1..label_end,
+                target: href_start..href_end,
+            });
             let label = Ctx { label: true, ..ctx };
             self.run(i + 1, label_end, label, out);
         }
@@ -455,6 +488,10 @@ impl<'a> Scanner<'a> {
         out.hidden.push(close..close + 1);
         out.groups.push(i..close + 1);
         out.spans.push((bar + 1..close, Style::Link));
+        out.links.push(LinkRef {
+            text: bar + 1..close,
+            target: i + 1..bar,
+        });
         Some(close + 1)
     }
 
@@ -486,6 +523,10 @@ impl<'a> Scanner<'a> {
             return None;
         }
         out.spans.push((i..end, Style::Link));
+        out.links.push(LinkRef {
+            text: i..end,
+            target: i..end,
+        });
         Some(end)
     }
 
@@ -1034,6 +1075,85 @@ mod tests {
             view("[w](https://en.wikipedia.org/wiki/A_(b)) end"),
             "l{w} end"
         );
+    }
+
+    // Link targets.
+
+    /// The (drawn text, target) of each link of `text`.
+    fn links(text: &str) -> Vec<(String, String)> {
+        let p = scan(text);
+        p.links
+            .iter()
+            .map(|l| (p.drawn(text, &l.text), text[l.target.clone()].to_string()))
+            .collect()
+    }
+
+    fn pair(a: &str, b: &str) -> (String, String) {
+        (a.to_string(), b.to_string())
+    }
+
+    #[test]
+    fn each_form_of_link_keeps_its_text_and_its_target() {
+        assert_eq!(
+            links("see [the docs](https://example.com/d) now"),
+            vec![pair("the docs", "https://example.com/d")]
+        );
+        assert_eq!(
+            links("go <https://example.com|here>"),
+            vec![pair("here", "https://example.com")]
+        );
+        assert_eq!(
+            links("[](https://example.com)"),
+            vec![pair("https://example.com", "https://example.com")]
+        );
+        assert_eq!(
+            links("a https://example.org/x. b"),
+            vec![pair("https://example.org/x", "https://example.org/x")]
+        );
+    }
+
+    #[test]
+    fn links_come_in_the_order_of_their_text_across_lines() {
+        let got =
+            links("one https://a.example/1\n[two](https://b.example/2) and https://c.example/3");
+        assert_eq!(
+            got,
+            vec![
+                pair("https://a.example/1", "https://a.example/1"),
+                pair("two", "https://b.example/2"),
+                pair("https://c.example/3", "https://c.example/3"),
+            ]
+        );
+        // Ranges are byte offsets into the whole text.
+        let text = "é [a](https://x.example)";
+        let p = scan(text);
+        assert_eq!(&text[p.links[0].target.clone()], "https://x.example");
+    }
+
+    #[test]
+    fn a_styled_label_is_drawn_without_its_delimiters() {
+        assert_eq!(
+            links("[*docs* and `x`](https://example.com)"),
+            vec![pair("docs and `x`", "https://example.com")]
+        );
+        // A link inside emphasis is still a link.
+        assert_eq!(
+            links("*see [a](https://x.example)*"),
+            vec![pair("a", "https://x.example")]
+        );
+    }
+
+    #[test]
+    fn text_without_a_link_has_none_and_code_is_not_searched() {
+        assert!(scan("just *bold* text and file.txt").links.is_empty());
+        assert!(
+            scan("`[a](https://x.example)` and `https://y.example`")
+                .links
+                .is_empty()
+        );
+        assert!(scan("[text](not a url)").links.is_empty());
+        // A bare url inside bold is not a link, as in the web client.
+        assert!(scan("*see https://x.example*").links.is_empty());
     }
 
     // Markers.

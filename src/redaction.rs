@@ -286,6 +286,20 @@ fn sentinel_sweep() {
         id: "m1".to_string(),
     };
     no_sentinel("Effect::DeleteMessage", &format!("{delete:?}"));
+    // Opening a link: the url, the effect that carries it and its result. A url is never printed.
+    no_sentinel(
+        "LinkUrl",
+        &format!("{:?}", crate::effect::LinkUrl::new(BODY.to_string())),
+    );
+    let open_url = Effect::OpenUrl {
+        command: vec!["xdg-open".to_string()],
+        url: crate::effect::LinkUrl::new(BODY.to_string()),
+    };
+    no_sentinel("Effect::OpenUrl", &format!("{open_url:?} {open_url:#?}"));
+    no_sentinel(
+        "Action::LinkOpened",
+        &format!("{:?}", Action::LinkOpened(Ok(()))),
+    );
     // Reacting: the shortcode, the effects and every result Action. A reaction name and a custom
     // emoji name are never printed.
     let react = Effect::React {
