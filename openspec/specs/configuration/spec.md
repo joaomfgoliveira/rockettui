@@ -138,7 +138,7 @@ The app SHALL render message timestamps in the system local time using the confi
 - **THEN** the error screen reports the key and that true or false is expected
 
 ### Requirement: Attachment opener settings
-`config.toml` SHALL support an `[open]` table with the optional keys `image`, `video`, `audio` and `default`, each a non-empty array of strings: the program and its leading arguments. The program for an attachment SHALL be the key for its kind, else `default`, else `xdg-open` (`open` on macOS). An empty array, an empty program name, a non-string entry or an entry with a NUL character SHALL be config errors. The values SHALL NOT be run through a shell and SHALL be run only when the user opens an attachment.
+`config.toml` SHALL support an `[open]` table with the optional keys `image`, `video`, `audio`, `link` and `default`, each a non-empty array of strings: the program and its arguments. The program SHALL be the key for the kind of attachment, or `link` for a link, else `default`, else `xdg-open` (`open` on macOS). An empty array, an empty program name, a non-string entry or a NUL character SHALL be config errors. Values SHALL NOT go through a shell and SHALL run only when an attachment or a link is opened.
 
 #### Scenario: Video player
 - **WHEN** the user sets `[open]` with `video = ["mpv", "--force-window"]`
@@ -159,6 +159,14 @@ The app SHALL render message timestamps in the system local time using the confi
 #### Scenario: Not an array
 - **WHEN** the user sets `video = "mpv"`
 - **THEN** the error screen reports the key and that an array of strings is expected
+
+#### Scenario: Link program
+- **WHEN** the user sets `link = ["firefox", "--new-tab"]` and opens a link
+- **THEN** `firefox --new-tab <url>` runs, and an attachment still uses its own key or `default`
+
+#### Scenario: Link falls back
+- **WHEN** only `default = ["xdg-open"]` is set and the user opens a link
+- **THEN** `xdg-open <url>` runs
 
 ### Requirement: Inline video settings
 `config.toml` SHALL support `inline_video` (boolean, default `true`) and `ffmpeg` and `ffprobe` (strings, default `ffmpeg` and `ffprobe`): the program names or paths used to decode video. With `inline_video = false` no video box is drawn or loaded and a video keeps only its caption. The programs SHALL be run directly, never through a shell, and only when a video is loaded or played. A value of the wrong type, an empty program name or one with a NUL character SHALL be a config error.
