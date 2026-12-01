@@ -37,15 +37,15 @@ Text between a pair of backticks on one line SHALL be drawn in the code style wi
 - **THEN** the content is drawn exactly as written, in the code style
 
 ### Requirement: Fenced blocks are left as written
-Lines between two lines that start with three backticks, and those two lines, SHALL be drawn exactly as written, with no style and no hidden delimiter. A fence never closed SHALL run to the end of the message. Three backticks around text on one line SHALL NOT be a fence.
+In the draft, a line of three or more backticks, the lines after it and a closing line that starts with the same number of backticks SHALL be drawn exactly as written, with no style and no hidden delimiter, by the same fence rule as a message (see `message-block-markdown`, which also says how a message draws the block). A fence that is never closed SHALL NOT be a block: its lines are styled as usual. Three backticks around text on one line SHALL NOT be a fence.
 
 #### Scenario: Code listing
-- **WHEN** a message has a fenced block holding `let *p = x_y_;`
+- **WHEN** a draft has a fenced block holding `let *p = x_y_;`
 - **THEN** that line is drawn as written, and text outside the block is styled as usual
 
 #### Scenario: Never closed
-- **WHEN** a message has a line of three backticks and no later one
-- **THEN** every line after it is drawn as written
+- **WHEN** a draft has a line of three backticks and no later one
+- **THEN** the lines after it are styled as usual
 
 ### Requirement: Nesting
 Bold, italic and strikethrough SHALL nest in each other except a style inside itself, and SHALL contain inline code, links, mentions and emoji. Where styles overlap, a character SHALL show every style that applies to it. A wrapped line SHALL keep its styles on each row.
