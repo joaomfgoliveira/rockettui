@@ -11,6 +11,8 @@ pub mod help;
 pub mod image_view;
 pub mod input;
 pub mod layout;
+pub mod link_picker;
+pub mod links;
 pub mod markdown;
 pub mod mention;
 pub mod mention_box;
@@ -79,6 +81,7 @@ pub fn view(frame: &mut Frame, app: &App) {
     mention_box::render(frame, &areas, app);
     switcher::render(frame, &areas, app);
     channels::render(frame, &areas, app);
+    link_picker::render(frame, &areas, app);
     image_view::render(frame, app);
     image_view::render_player(frame, app);
     status::render_status(frame, areas.status, app);

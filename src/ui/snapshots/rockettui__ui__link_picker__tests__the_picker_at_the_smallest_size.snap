@@ -1,0 +1,11 @@
+---
+source: src/ui/link_picker.rs
+expression: "render_to_string(&app, 40, 8)"
+---
+┌ Rooms ───────────────────┐┏ general ━┓
+┌ Open link ───────────────────────────┐
+└──────────────────────────────────────┘
+│  * &dev-team             │┌ Input ───┐
+│  * @alice                ││press i to│
+└──────────────────────────┘└──────────┘
+ NORMAL  general

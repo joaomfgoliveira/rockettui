@@ -55,6 +55,7 @@ pub const ACTION_NAMES: &[&str] = &[
     "open_channel",
     "show_image",
     "open_attachment",
+    "open_link",
     "play_video",
     "play_video_fullscreen",
     "react_message",
@@ -137,6 +138,7 @@ pub fn action_from_name(name: &str) -> Option<Action> {
         "open_channel" => Action::OpenChannel,
         "show_image" => Action::ShowImage,
         "open_attachment" => Action::OpenAttachment,
+        "open_link" => Action::OpenLink,
         "play_video" => Action::PlayVideo,
         "play_video_fullscreen" => Action::PlayVideoFullscreen,
         "react_message" => Action::ReactMessage,
@@ -199,6 +201,7 @@ pub fn name_of(action: &Action) -> Option<&'static str> {
         Action::OpenChannel => Some("open_channel"),
         Action::ShowImage => Some("show_image"),
         Action::OpenAttachment => Some("open_attachment"),
+        Action::OpenLink => Some("open_link"),
         Action::PlayVideo => Some("play_video"),
         Action::PlayVideoFullscreen => Some("play_video_fullscreen"),
         Action::VideoPause => Some("video_pause"),
@@ -274,6 +277,7 @@ pub fn name_of(action: &Action) -> Option<&'static str> {
         | Action::AttachmentDownloaded { .. }
         | Action::AttachmentDownloadFailed { .. }
         | Action::AttachmentOpened(_)
+        | Action::LinkOpened(_)
         | Action::VideoPosterReady { .. }
         | Action::VideoPosterFailed { .. }
         | Action::VideoFrame { .. }

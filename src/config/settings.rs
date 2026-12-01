@@ -148,6 +148,8 @@ pub struct OpenSettings {
     pub image: Option<Vec<String>>,
     pub video: Option<Vec<String>>,
     pub audio: Option<Vec<String>>,
+    /// The program that opens a link of a message (`open_link`): the url is the last argument.
+    pub link: Option<Vec<String>>,
     pub default: Option<Vec<String>>,
 }
 
@@ -167,6 +169,17 @@ impl OpenSettings {
                 .or_else(|| self.default.clone())
                 .unwrap_or_else(|| vec![platform_opener().to_string()]),
         )
+    }
+}
+
+impl OpenSettings {
+    /// The command (program and leading arguments) for a link: `link`, else `default`, else the
+    /// platform's opener. The url is added as the last argument when it runs.
+    pub fn link_command(&self) -> Vec<String> {
+        self.link
+            .clone()
+            .or_else(|| self.default.clone())
+            .unwrap_or_else(|| vec![platform_opener().to_string()])
     }
 }
 
@@ -404,13 +417,18 @@ fn parse_open(reader: &mut Reader<'_>, value: &Spanned<DeValue<'_>>) -> OpenSett
         ("image", &mut open.image),
         ("video", &mut open.video),
         ("audio", &mut open.audio),
+        ("link", &mut open.link),
         ("default", &mut open.default),
     ] {
         if let Some(entry) = table.get(name) {
             *slot = open_command(reader, entry, &format!("open.{name}"));
         }
     }
-    reader.warn_unknown(table, &["image", "video", "audio", "default"], "open.");
+    reader.warn_unknown(
+        table,
+        &["image", "video", "audio", "link", "default"],
+        "open.",
+    );
     open
 }
 
@@ -826,6 +844,59 @@ mod tests {
             [platform_opener()],
             "no default set: the platform opener"
         );
+    }
+
+    #[test]
+    fn the_link_program_falls_back_to_default_then_the_platform_opener() {
+        use crate::data::AttachmentKind::*;
+        let (settings, out) = errors_of("[open]\nlink = [\"firefox\", \"--new-tab\"]\n");
+        assert!(out.is_empty(), "{out:?}");
+        assert_eq!(settings.open.link_command(), ["firefox", "--new-tab"]);
+        // An attachment does not use the link program.
+        assert_eq!(settings.open.command(Video).unwrap(), [platform_opener()]);
+        let (settings, out) = errors_of("[open]\ndefault = [\"xdg-open\"]\nvideo = [\"mpv\"]\n");
+        assert!(out.is_empty(), "{out:?}");
+        assert_eq!(
+            settings.open.link_command(),
+            ["xdg-open"],
+            "falls back to default"
+        );
+        assert_eq!(settings.open.command(Video).unwrap(), ["mpv"]);
+        let (settings, out) = errors_of("[open]\n");
+        assert!(out.is_empty(), "{out:?}");
+        assert_eq!(settings.open.link_command(), [platform_opener()]);
+        let (settings, _) = errors_of("");
+        assert_eq!(settings.open.link_command(), [platform_opener()]);
+    }
+
+    #[test]
+    fn the_link_key_is_checked_like_the_others() {
+        for (src, message) in [
+            ("[open]\nlink = []\n", "program is required"),
+            (
+                "[open]\nlink = \"firefox\"\n",
+                "expected an array of strings, found string",
+            ),
+            (
+                "[open]\nlink = [\"\", \"x\"]\n",
+                "the program name must not be empty",
+            ),
+            (
+                "[open]\nlink = [\"firefox\", \"a\\u0000b\"]\n",
+                "must not contain a NUL character",
+            ),
+            ("[open]\nlink = [\"firefox\", 3]\n", "must be a string"),
+        ] {
+            let (settings, out) = errors_of(src);
+            assert_eq!(out.len(), 1, "{src}: {out:?}");
+            assert_eq!(out[0].key.as_deref(), Some("open.link"), "{src}");
+            assert!(
+                out[0].message.contains(message),
+                "{src}: {}",
+                out[0].message
+            );
+            assert_eq!(settings.open.link, None, "an invalid key stays unset");
+        }
     }
 
     #[test]

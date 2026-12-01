@@ -960,6 +960,43 @@ mod tests {
     }
 
     #[test]
+    fn open_link_default_rebind_unbind() {
+        let is = |keymap: &Keymap, keys: &str, want: Action| {
+            matches!(
+                keymap.lookup(Mode::Normal, &parse_keys(keys).unwrap()),
+                Lookup::Exact(a) if *a == want
+            )
+        };
+        for preset in [KeymapPreset::Vim, KeymapPreset::VimExtras] {
+            let keymap = build(preset, None, &mut Vec::new());
+            for (keys, want) in [
+                ("gx", Action::OpenLink),
+                ("go", Action::OpenAttachment),
+                ("gc", Action::OpenChannel),
+                ("gg", Action::GotoTop),
+                ("gv", Action::PlayVideo),
+            ] {
+                assert!(is(&keymap, keys, want), "{preset:?} {keys}");
+            }
+        }
+        // Rebound to another key: the default stays too.
+        let src = "[normal]\n\"L\" = \"open_link\"\n";
+        assert!(errors(src).is_empty(), "{:?}", problems(src));
+        let keymap = built(src);
+        assert!(is(&keymap, "L", Action::OpenLink));
+        assert!(is(&keymap, "gx", Action::OpenLink));
+        // Unbound.
+        let keymap = built("[normal]\n\"gx\" = \"none\"\n");
+        assert_eq!(lookup_kind(&keymap, Mode::Normal, "gx"), "none");
+        assert!(is(&keymap, "go", Action::OpenAttachment));
+        assert_eq!(
+            crate::input::actions::name_of(&Action::OpenLink),
+            Some("open_link")
+        );
+        assert!(crate::input::actions::ACTION_NAMES.contains(&"open_link"));
+    }
+
+    #[test]
     fn play_video_fullscreen_default_rebind_unbind() {
         let is = |keymap: &Keymap, keys: &str, want: Action| {
             matches!(
@@ -1344,7 +1381,7 @@ mod tests {
         assert_eq!(lookup_kind(&keymap, Mode::Normal, "g"), "prefix");
         // Unbinding all of them leaves nothing: g is no longer a prefix.
         let keymap = built(
-            "[normal]\ngg = \"none\"\ngr = \"none\"\ngt = \"none\"\ngR = \"none\"\ngf = \"none\"\ngT = \"none\"\ngc = \"none\"\ngp = \"none\"\ngo = \"none\"\ngv = \"none\"\ngV = \"none\"\n",
+            "[normal]\ngg = \"none\"\ngr = \"none\"\ngt = \"none\"\ngR = \"none\"\ngf = \"none\"\ngT = \"none\"\ngc = \"none\"\ngp = \"none\"\ngo = \"none\"\ngv = \"none\"\ngV = \"none\"\ngx = \"none\"\n",
         );
         assert_eq!(lookup_kind(&keymap, Mode::Normal, "gg"), "none");
         assert_eq!(lookup_kind(&keymap, Mode::Normal, "gr"), "none");
@@ -1357,13 +1394,14 @@ mod tests {
         assert_eq!(lookup_kind(&keymap, Mode::Normal, "go"), "none");
         assert_eq!(lookup_kind(&keymap, Mode::Normal, "gv"), "none");
         assert_eq!(lookup_kind(&keymap, Mode::Normal, "gV"), "none");
+        assert_eq!(lookup_kind(&keymap, Mode::Normal, "gx"), "none");
         assert_eq!(lookup_kind(&keymap, Mode::Normal, "g"), "none");
     }
 
     #[test]
     fn none_gg_then_bind_g() {
         // TOML iterates `g` before `gg`; the result must not depend on it.
-        let src = "[normal]\ngg = \"none\"\ngr = \"none\"\ngt = \"none\"\ngR = \"none\"\ngf = \"none\"\ngT = \"none\"\ngc = \"none\"\ngp = \"none\"\ngo = \"none\"\ngv = \"none\"\ngV = \"none\"\ng = \"goto_top\"\n";
+        let src = "[normal]\ngg = \"none\"\ngr = \"none\"\ngt = \"none\"\ngR = \"none\"\ngf = \"none\"\ngT = \"none\"\ngc = \"none\"\ngp = \"none\"\ngo = \"none\"\ngv = \"none\"\ngV = \"none\"\ngx = \"none\"\ng = \"goto_top\"\n";
         assert!(errors(src).is_empty(), "{:?}", problems(src));
         let keymap = built(src);
         let g = parse_keys("g").unwrap();
@@ -1376,9 +1414,9 @@ mod tests {
 
     #[test]
     fn prefix_clash_names_both() {
-        // `g` is the prefix of eleven default bindings, `gg`, `gr`, `gc`, `gp`, `go`, `gv`, `gV`, `gt`, `gR`, `gf` and `gT`: one error for each.
+        // `g` is the prefix of twelve default bindings, `gg`, `gr`, `gc`, `gp`, `go`, `gv`, `gV`, `gt`, `gR`, `gf`, `gT` and `gx`: one error for each.
         let found = errors("[normal]\ng = \"goto_top\"\n");
-        assert_eq!(found.len(), 11, "{found:?}");
+        assert_eq!(found.len(), 12, "{found:?}");
         assert_eq!(line_of(&found[0]), Some(2));
         assert!(found.iter().all(|p| p.message.contains("`g`")), "{found:?}");
         assert!(
@@ -1395,8 +1433,8 @@ mod tests {
         );
         // Unbinding one of them is not enough; unbinding all resolves it.
         let half = "[normal]\ng = \"goto_top\"\ngg = \"none\"\n";
-        assert_eq!(errors(half).len(), 10);
-        let resolved = "[normal]\ng = \"goto_top\"\ngg = \"none\"\ngr = \"none\"\ngt = \"none\"\ngR = \"none\"\ngf = \"none\"\ngT = \"none\"\ngc = \"none\"\ngp = \"none\"\ngo = \"none\"\ngv = \"none\"\ngV = \"none\"\n";
+        assert_eq!(errors(half).len(), 11);
+        let resolved = "[normal]\ng = \"goto_top\"\ngg = \"none\"\ngr = \"none\"\ngt = \"none\"\ngR = \"none\"\ngf = \"none\"\ngT = \"none\"\ngc = \"none\"\ngp = \"none\"\ngo = \"none\"\ngv = \"none\"\ngV = \"none\"\ngx = \"none\"\n";
         assert!(errors(resolved).is_empty());
     }
 

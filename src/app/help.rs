@@ -127,6 +127,10 @@ pub const DESCRIPTIONS: &[(&str, &str)] = &[
         "open the attachment of the message under the cursor in your own program",
     ),
     (
+        "open_link",
+        "choose a link of the message under the cursor and open it in your own program",
+    ),
+    (
         "play_video",
         "load, play or stop the video of the message under the cursor",
     ),

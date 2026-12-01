@@ -86,6 +86,10 @@ pub enum Action {
     /// attachment (`go`): download the first one to the cache and open it with the configured
     /// external program. A message with none gets a status notice.
     OpenAttachment,
+    /// Normal mode, messages pane focused, cursor on a message with a link (`gx`): list the links of
+    /// the message in a picker, and open the chosen one with the configured external program. A
+    /// message with none gets a status notice.
+    OpenLink,
     /// Normal mode, messages pane focused, cursor on a message with a video (`gv`): step that
     /// video's box (placeholder, poster, playing, back to the poster). Elsewhere a no-op.
     PlayVideo,
@@ -388,6 +392,9 @@ pub enum Action {
     /// The external program was started (`Ok`), could not be, or failed at once
     /// (`Effect::OpenFile`).
     AttachmentOpened(Result<(), crate::effect::OpenError>),
+    /// The program of a link was started (`Ok`), could not be, or failed at once
+    /// (`Effect::OpenUrl`).
+    LinkOpened(Result<(), crate::effect::OpenError>),
     /// The realtime connection is live (logged in and subscribed). Produced only by the realtime
     /// task. The reducer decides from `App.rt_seen_live` whether it is a reconnect.
     RtConnected,
@@ -477,6 +484,7 @@ impl std::fmt::Debug for Action {
             Action::OpenChannel => write!(f, "OpenChannel"),
             Action::ShowImage => write!(f, "ShowImage"),
             Action::OpenAttachment => write!(f, "OpenAttachment"),
+            Action::OpenLink => write!(f, "OpenLink"),
             Action::PlayVideo => write!(f, "PlayVideo"),
             Action::PlayVideoFullscreen => write!(f, "PlayVideoFullscreen"),
             Action::VideoPause => write!(f, "VideoPause"),
@@ -663,6 +671,7 @@ impl std::fmt::Debug for Action {
                 write!(f, "AttachmentDownloadFailed({download:?}, {error:?})")
             }
             Action::AttachmentOpened(result) => write!(f, "AttachmentOpened({result:?})"),
+            Action::LinkOpened(result) => write!(f, "LinkOpened({result:?})"),
             Action::VideoPosterReady { video, decoded } => {
                 write!(f, "VideoPosterReady({video:?}, {decoded:?})")
             }

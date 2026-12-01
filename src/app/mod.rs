@@ -16,6 +16,7 @@ pub mod history;
 pub mod image_view;
 pub mod input_buf;
 pub mod jump;
+pub mod links;
 pub mod mention;
 pub mod messages;
 pub mod open;
@@ -241,6 +242,8 @@ pub struct App {
     /// The channel picker (`app::channels`), when open: the message it was opened on and the
     /// selected row. A state, not a mode; it takes every key while open.
     pub channel_picker: Option<channels::ChannelPicker>,
+    /// The picker of the links of one message (`open_link`), see `app::links`.
+    pub link_picker: Option<links::LinkPicker>,
     /// The server's custom emojis (`app::emoji`): requested when the rooms have loaded and kept for
     /// the session. Read by the reaction picker, message text and the reaction row.
     pub custom_emojis: emoji::CustomEmojis,
@@ -364,6 +367,7 @@ impl App {
             reactions_popup: None,
             image_view: None,
             channel_picker: None,
+            link_picker: None,
             custom_emojis: emoji::CustomEmojis::default(),
             graphics: emoji::Graphics::default(),
             images: emoji::Images::default(),

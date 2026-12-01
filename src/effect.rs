@@ -28,6 +28,27 @@ impl std::fmt::Debug for SendText {
     }
 }
 
+/// A link's url on its way to the user's program. Message text like any other: its `Debug` prints only
+/// a byte length, so the derived `Debug` of `Effect` never prints a url.
+#[derive(Clone, PartialEq)]
+pub struct LinkUrl(String);
+
+impl LinkUrl {
+    pub fn new(url: String) -> Self {
+        LinkUrl(url)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for LinkUrl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "LinkUrl(<{}> bytes)", self.0.len())
+    }
+}
+
 /// A reaction's shortcode (without colons) on its way to the server. Like `SendText`, its `Debug`
 /// prints only a byte length, so the derived `Debug` of `Effect` never prints a reaction name.
 #[derive(Clone, PartialEq)]
@@ -339,6 +360,10 @@ pub enum Effect {
         command: Vec<String>,
         file: std::path::PathBuf,
     },
+    /// Run an external program on a link: `command` is the program and its leading arguments, the
+    /// url is added as the last one, never through a shell, with the standard streams detached.
+    /// Answers `Action::LinkOpened`. Needs no server.
+    OpenUrl { command: Vec<String>, url: LinkUrl },
     /// Mark `room` read with `POST subscriptions.read`. Answers `Action::MarkReadDone`; a failure
     /// answers nothing, the room just stays unread.
     MarkRead { room: RoomId },
@@ -375,6 +400,7 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
             return Vec::new();
         }
         Effect::OpenFile { command, file } => return vec![open_file(command, file).await],
+        Effect::OpenUrl { command, url } => return vec![open_url(command, url).await],
         _ => {}
     }
     let client = match client {
@@ -463,7 +489,7 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
                     error: crate::api::DownloadError::Failed,
                 },
                 // Handled before the client was looked at.
-                Effect::OpenFile { .. } => return Vec::new(),
+                Effect::OpenFile { .. } | Effect::OpenUrl { .. } => return Vec::new(),
             }];
         }
     };
@@ -735,6 +761,7 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
         Effect::LoadRecents
         | Effect::SaveRecents(_)
         | Effect::OpenFile { .. }
+        | Effect::OpenUrl { .. }
         | Effect::StartVideo(_) => Vec::new(),
     }
 }
@@ -918,25 +945,39 @@ const EARLY_EXIT_WATCH: std::time::Duration = std::time::Duration::from_millis(6
 /// once is reported; after that it is left to run, and a background task reaps it when it ends so
 /// it never lingers as a zombie. The client never waits for it and never stops it.
 pub async fn open_file(command: Vec<String>, file: std::path::PathBuf) -> Action {
+    Action::AttachmentOpened(open_program(&command, file.as_os_str()).await)
+}
+
+/// Run the program of a link on its url (see `Effect::OpenUrl`): the same as `open_file`, with the
+/// url as the last argument.
+pub async fn open_url(command: Vec<String>, url: LinkUrl) -> Action {
+    Action::LinkOpened(open_program(&command, std::ffi::OsStr::new(url.as_str())).await)
+}
+
+/// Start `command` (the program, then its leading arguments) with `last` as the final argument:
+/// directly, never through a shell, with the standard streams detached so it cannot draw over the
+/// interface. `Ok` once it has started and has not failed right away; the process is reaped when it
+/// ends, off the async threads. Nothing of the arguments is kept.
+async fn open_program(command: &[String], last: &std::ffi::OsStr) -> Result<(), OpenError> {
     use std::process::{Command, Stdio};
     let Some((program, args)) = command.split_first() else {
-        return Action::AttachmentOpened(Err(OpenError::CannotStart));
+        return Err(OpenError::CannotStart);
     };
     let spawned = Command::new(program)
         .args(args)
-        .arg(&file)
+        .arg(last)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn();
     let Ok(mut child) = spawned else {
-        return Action::AttachmentOpened(Err(OpenError::CannotStart));
+        return Err(OpenError::CannotStart);
     };
     let deadline = tokio::time::Instant::now() + EARLY_EXIT_WATCH;
     loop {
         match child.try_wait() {
-            Ok(Some(status)) if status.success() => return Action::AttachmentOpened(Ok(())),
-            Ok(Some(_)) => return Action::AttachmentOpened(Err(OpenError::ExitedWithError)),
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(_)) => return Err(OpenError::ExitedWithError),
             Ok(None) if tokio::time::Instant::now() < deadline => {
                 tokio::time::sleep(std::time::Duration::from_millis(25)).await;
             }
@@ -948,7 +989,7 @@ pub async fn open_file(command: Vec<String>, file: std::path::PathBuf) -> Action
     drop(tokio::task::spawn_blocking(move || {
         let _ = child.wait();
     }));
-    Action::AttachmentOpened(Ok(()))
+    Ok(())
 }
 
 /// The state directory from the environment, `None` when there is no usable one.
@@ -2311,6 +2352,96 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&dir2);
         let _ = std::fs::remove_file(&out);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_link_program_gets_its_arguments_then_the_url_as_one_last_argument() {
+        let out = cache_tmp("link-args-out").with_extension("txt");
+        let (dir, program) = script(
+            "link-args",
+            &format!(
+                "printf '%s\\n' \"$#\" \"$1\" \"$2\" \"$3\" > '{}'",
+                out.display()
+            ),
+        );
+        // A url with shell characters stays one argument: nothing is run by a shell.
+        let url = "https://example.com/a;b&c$(touch /tmp/rockettui-pwned)`x`?q=1 2";
+        let action = open_url(
+            vec![
+                program.display().to_string(),
+                "--new-tab".to_string(),
+                "a b".to_string(),
+            ],
+            LinkUrl::new(url.to_string()),
+        )
+        .await;
+        assert_eq!(action, Action::LinkOpened(Ok(())));
+        let seen = wait_for(&out).await;
+        let lines: Vec<&str> = seen.lines().collect();
+        assert_eq!(lines[0], "3", "no shell splitting: {seen}");
+        assert_eq!(lines[1], "--new-tab");
+        assert_eq!(lines[2], "a b");
+        assert_eq!(lines[3], url, "the url, as one argument");
+        assert!(!std::path::Path::new("/tmp/rockettui-pwned").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_file(&out);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_link_program_that_is_missing_or_fails_at_once_is_reported_as_a_link_result() {
+        let url = || LinkUrl::new("https://example.com".to_string());
+        assert_eq!(
+            open_url(
+                vec!["/nonexistent/definitely-not-a-browser".to_string()],
+                url()
+            )
+            .await,
+            Action::LinkOpened(Err(OpenError::CannotStart))
+        );
+        assert_eq!(
+            open_url(Vec::new(), url()).await,
+            Action::LinkOpened(Err(OpenError::CannotStart))
+        );
+        let (dir, failing) = script("link-fail", "exit 3");
+        assert_eq!(
+            open_url(vec![failing.display().to_string()], url()).await,
+            Action::LinkOpened(Err(OpenError::ExitedWithError))
+        );
+        let (dir_ok, quick) = script("link-quick", "exit 0");
+        assert_eq!(
+            open_url(vec![quick.display().to_string()], url()).await,
+            Action::LinkOpened(Ok(()))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir_ok);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_link_program_that_keeps_running_does_not_hold_the_client() {
+        let (dir, slow) = script("link-slow", "sleep 2");
+        let started = std::time::Instant::now();
+        let action = open_url(
+            vec![slow.display().to_string()],
+            LinkUrl::new("https://example.com".to_string()),
+        )
+        .await;
+        assert_eq!(action, Action::LinkOpened(Ok(())));
+        assert!(started.elapsed() < std::time::Duration::from_secs(3));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_url_of_a_link_effect_is_never_printed() {
+        let effect = Effect::OpenUrl {
+            command: vec!["xdg-open".to_string()],
+            url: LinkUrl::new("https://SENTINEL-URL.example/SENTINEL-PATH".to_string()),
+        };
+        let shown = format!("{effect:?} {effect:#?}");
+        assert!(!shown.contains("SENTINEL"), "{shown}");
+        assert!(shown.contains("LinkUrl(<"), "{shown}");
     }
 
     #[cfg(unix)]

@@ -7,7 +7,7 @@ use crate::app::emoji::EmojiView;
 use crate::app::input_buf::InputBuffer;
 use crate::app::{
     App, ConnState, Focus, LOCAL_AUTHOR, MAX_CMDLINE, Mode, attachments, channels, command, edit,
-    emoji, follow, help, history, image_view, jump, mention, open, react, reactions, read,
+    emoji, follow, help, history, image_view, jump, links, mention, open, react, reactions, read,
     realtime, results, search, send, sidebar, switcher, thread, thread_list, video,
 };
 use crate::input::key::normalize;
@@ -22,6 +22,7 @@ pub fn update(app: &mut App, action: Action) {
     // A live change can leave the reactions popup with nothing to show; it closes at once.
     reactions::close_if_stale(app);
     channels::close_if_stale(app);
+    links::close_if_stale(app);
     image_view::close_if_stale(app);
     react::close_if_stale(app);
     mention::close_if_stale(app);
@@ -67,6 +68,11 @@ fn reduce(app: &mut App, action: Action) {
             // An open channel picker takes every key (see `app::channels`).
             if app.channel_picker.is_some() {
                 channels::key(app, chord);
+                return;
+            }
+            // So does an open link picker (see `app::links`).
+            if app.link_picker.is_some() {
+                links::key(app, chord);
                 return;
             }
             // An open image view takes every key (see `app::image_view`).
@@ -127,6 +133,7 @@ fn reduce(app: &mut App, action: Action) {
                 || app.mention_box.is_some()
                 || app.switcher.is_some()
                 || app.channel_picker.is_some()
+                || app.link_picker.is_some()
                 || app.image_view.is_some()
                 || app.thread_list.as_ref().is_some_and(|l| l.searching)
             {
@@ -270,6 +277,7 @@ fn reduce(app: &mut App, action: Action) {
             open::on_download_failed(app, download, error)
         }
         Action::AttachmentOpened(result) => open::on_opened(app, result),
+        Action::LinkOpened(result) => links::on_opened(app, result),
         Action::VideoPosterReady { video, decoded } => {
             video::on_poster_ready(app, video, decoded);
         }
@@ -430,6 +438,7 @@ fn reduce(app: &mut App, action: Action) {
         Action::OpenChannel => channels::open(app),
         Action::ShowImage => image_view::open(app),
         Action::OpenAttachment => open::open(app),
+        Action::OpenLink => links::open(app),
         Action::PlayVideo => video::play(app),
         Action::PlayVideoFullscreen => video::play_fullscreen(app),
         Action::VideoPause
