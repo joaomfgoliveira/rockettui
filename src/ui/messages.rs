@@ -1667,6 +1667,54 @@ mod tests {
     }
 
     #[test]
+    fn markdown_in_the_flow_hides_its_delimiters_and_the_row_model_agrees() {
+        let mut app = app_with_shortcodes(wrap::MessageLayout::Compact);
+        let room = RoomId("quiet".to_string());
+        // 63 raw characters but 14 drawn: one row, which the row model must also count.
+        app.messages
+            .get_mut(&room)
+            .expect("room")
+            .last_mut()
+            .expect("message")
+            .body = "**QQQQ** `bbbb` [cccc](https://example.com/some/long/path/here)".to_string();
+        let terminal = render_pane(&app);
+        let text = all_text(&terminal);
+        assert!(
+            !text.contains("**") && !text.contains('`') && !text.contains("]("),
+            "{text}"
+        );
+        assert!(text.contains("QQQQ bbbb cccc"), "{text}");
+        let buffer = terminal.backend().buffer();
+        let bold: Vec<_> = (0..buffer.area.height)
+            .flat_map(|y| (0..buffer.area.width).map(move |x| (x, y)))
+            .filter(|&(x, y)| buffer[(x, y)].symbol() == "Q")
+            .collect();
+        assert_eq!(bold.len(), 4);
+        assert!(
+            bold.iter()
+                .all(|&(x, y)| buffer[(x, y)].modifier.contains(Modifier::BOLD))
+        );
+        // The row model counts the rows that were drawn for it.
+        let starts = row_starts(&app, &room);
+        let msgs = &app.messages[&room];
+        let ctx = app.pane_row_ctx(&room, msgs);
+        let (width, _) = crate::app::messages::viewport(&app);
+        let last = msgs.len() - 1;
+        let joins = crate::ui::wrap::continuation_flags(msgs, &ctx);
+        let rows = crate::ui::wrap::block_lines(
+            &msgs[last],
+            last.checked_sub(1).map(|p| &msgs[p]),
+            joins[last],
+            width,
+            &ctx,
+        )
+        .1
+        .len();
+        assert_eq!(starts[msgs.len()] - starts[last], rows);
+        assert_eq!(rows, 1);
+    }
+
+    #[test]
     fn shortcodes_compact_52x20() {
         let app = app_with_shortcodes(wrap::MessageLayout::Compact);
         let terminal = render_pane(&app);
@@ -1674,7 +1722,7 @@ mod tests {
         let text = all_text(&terminal).replace("  ", " ");
         assert!(text.contains("deploy done 🎉 thanks 👍"), "{text}");
         assert!(
-            text.contains("10:100:20") && text.contains("`:smile:`"),
+            text.contains("10:100:20") && text.contains(":smile:"),
             "{text}"
         );
         assert!(

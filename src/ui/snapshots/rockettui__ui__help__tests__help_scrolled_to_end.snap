@@ -3,23 +3,23 @@ source: src/ui/help.rs
 expression: out
 ---
 ┏ Rooms ━━━━━━━━━━━━━━━━━━━┓┌ Help (q to close) ───────────────────────────────┐
-┃  Unread                  ┃│Thread list (focused)                             │
-┃> * #general              ┃│h / l              previous or next filter: all, f│
-┃  * &dev-team             ┃│q Esc              close the list                 │
-┃  * @alice                ┃│/                  search the threads (Enter keeps│
-┃  Folders                 ┃│                                                  │
-┃  ▾ Work (1)              ┃│Thread unread                                     │
-┃      ~design-review      ┃│new                thread has unread replies      │
-┃      +platform           ┃│T(2)               room has 2 unread threads      │
-┃  ▾ People (1)            ┃│                   open thread: read after delay  │
-┃  Recent                  ┃│                                                  │
-┃    #random               ┃│Commands                                          │
-┃    &secrets [e2e]        ┃│:q :quit           quit (warns once if messages ar│
-┃    #quiet                ┃│:q! :quit!         quit at once                   │
-┃                          ┃│:reconnect :retry  reload rooms and restart the li│
+┃  Unread                  ┃│_italic_  or  __italic__     italic  or  italic   │
+┃> * #general              ┃│~strike~  or  ~~strike~~     strike  or  strike   │
+┃  * &dev-team             ┃│`code`                       code                 │
+┃  * @alice                ┃│[text](https://example.com)  text                 │
+┃  Folders                 ┃│<https://example.com|text>   text                 │
+┃  ▾ Work (1)              ┃│https://example.com          https://example.com  │
+┃      ~design-review      ┃│*bold _and italic_*          bold and italic      │
+┃      +platform           ┃│\*  (a literal star)         *  (a literal star)  │
+┃  ▾ People (1)            ┃│                                                  │
+┃  Recent                  ┃│Commands                                          │
+┃    #random               ┃│:q :quit           quit (warns once if messages ar│
+┃    &secrets [e2e]        ┃│:q! :quit!         quit at once                   │
+┃    #quiet                ┃│:reconnect :retry  reload rooms and restart the li│
 ┃                          ┃│:reload            reload the open room's newest m│
 ┃                          ┃│:search            search the open room on the ser│
 ┃                          ┃│:help              show this help                 │
+┃                          ┃│:markdown :md      show how to write bold, italic,│
 ┃                          ┃└──────────────────────────────────────────────────┘
 ┃                          ┃┌ Input ───────────────────────────────────────────┐
 ┃                          ┃│press i to write                                  │

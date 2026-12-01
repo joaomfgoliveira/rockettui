@@ -158,6 +158,32 @@ mod tests {
     }
 
     #[test]
+    fn markdown_in_a_result_is_drawn_without_its_delimiters() {
+        let mut app = app_80x24();
+        open(&mut app, 3);
+        app.results.as_mut().expect("results").messages[0].body = "hit **QQQQ** now".to_string();
+        let buffer = render_buffer(&app, 80, 24);
+        let pane: Vec<(u16, u16)> = (28..80)
+            .flat_map(|x| (0..24).map(move |y| (x, y)))
+            .collect();
+        let stars = pane
+            .iter()
+            .filter(|&&(x, y)| buffer[(x, y)].symbol() == "*")
+            .count();
+        assert_eq!(stars, 0);
+        let bold: Vec<_> = pane
+            .iter()
+            .filter(|&&(x, y)| buffer[(x, y)].symbol() == "Q")
+            .collect();
+        assert_eq!(bold.len(), 4, "{bold:?}");
+        assert!(bold.iter().all(|&&(x, y)| {
+            buffer[(x, y)]
+                .modifier
+                .contains(ratatui::style::Modifier::BOLD)
+        }));
+    }
+
+    #[test]
     fn a_custom_emoji_in_a_result_shows_its_image_and_the_list_asks_for_it() {
         use crate::app::emoji::{CustomEmojis, Graphics, ImageState};
         let mut app = app_80x24();

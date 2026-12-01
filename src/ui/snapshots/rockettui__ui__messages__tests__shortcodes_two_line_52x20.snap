@@ -7,7 +7,7 @@ expression: terminal.backend()
 "┃alice                                        09:34┃"
 "┃  deploy done 🎉 thanks 👍                        ┃" Hidden by multi-width symbols: [(16, " "), (26, " ")]
 "┃bob                                          09:35┃"
-"┃  meeting at 10:100:20 or use `:smile:` here      ┃"
+"┃  meeting at 10:100:20 or use :smile: here        ┃"
 "┃alice                                        09:36┃"
 "┃  🦜 🇦🇫 :rt_custom_name: 👍🏼                       ┃" Hidden by multi-width symbols: [(4, " "), (7, " "), (27, " ")]
 "┃bob                                          09:37┃"

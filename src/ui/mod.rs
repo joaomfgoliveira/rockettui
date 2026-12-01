@@ -10,6 +10,7 @@ pub mod help;
 pub mod image_view;
 pub mod input;
 pub mod layout;
+pub mod markdown;
 pub mod mention;
 pub mod mention_box;
 pub mod messages;

@@ -326,18 +326,194 @@ fn body_rows(
     } else {
         clean
     };
-    // Mentions and channel references go through wrapping as zero-width markers (`ui::mention`),
-    // so a token cut by a wrap keeps its style on both rows. Only an ordinary message has any.
-    let drawn = if msg.kind == MessageKind::Normal {
-        crate::ui::mention::mark(&drawn, msg.refs.as_ref(), ctx.own_user)
-    } else {
-        drawn
+    let mut rows = text_rows(msg, &drawn, width, body_style, query, ctx);
+    // The image boxes of the attachments come after the caption and the text (and the edited
+    // marker), before the reactions. Their rows are decided from metadata, never from the bytes.
+    rows.extend(crate::ui::attachment::image_rows(
+        msg,
+        width,
+        &ctx.attach,
+        ctx.theme.messages_notice,
+    ));
+    rows.extend(crate::ui::attachment::video_rows(
+        msg,
+        width,
+        &ctx.attach,
+        ctx.theme.messages_notice,
+    ));
+    rows.extend(reaction_rows(msg, width, ctx));
+    rows.extend(thread_rows(msg, width, ctx));
+    rows
+}
+
+/// The text rows of a message body: what is left of `body_rows` once the emoji shortcodes are
+/// drawn (`drawn`) and before the attachment, video, reaction and thread rows. They are the
+/// expensive part of laying a message out (scanning, marking, wrapping, styling) and a function of
+/// the values `TextEntry` holds, so they are kept between frames: a frame lays out every message
+/// of the room twice, and an animated image makes one every `ANIMATION_TICK`.
+///
+/// Text that holds one of the client's own emoji cells is not kept: those cells name the frame of
+/// an animated emoji, which changes with the clock.
+fn text_rows(
+    msg: &Message,
+    drawn: &str,
+    width: usize,
+    body_style: ratatui::style::Style,
+    query: Option<&str>,
+    ctx: &RowCtx,
+) -> Vec<Vec<Span<'static>>> {
+    // A character of the range the emoji cells live in starts with the byte 0xF4 in UTF-8.
+    let keep = !drawn.as_bytes().contains(&0xf4);
+    if !keep {
+        return compute_text_rows(msg, drawn, width, body_style, query, ctx);
+    }
+    let look = TextLook::of(ctx.theme);
+    let normal = msg.kind == MessageKind::Normal;
+    let key = {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        drawn.hash(&mut hasher);
+        width.hash(&mut hasher);
+        hasher.finish()
     };
-    let (mut inside, mut open) = (false, None);
-    let mut rows: Vec<Vec<Span<'static>>> = wrap_clean(&drawn, width)
+    let same = |e: &TextEntry| {
+        e.drawn == drawn
+            && e.width == width
+            && e.body_style == body_style
+            && e.normal == normal
+            && e.edited == msg.edited
+            && e.refs.as_ref() == msg.refs.as_ref().filter(|_| normal)
+            && e.query.as_deref() == query
+            && e.own.as_deref() == ctx.own_user.filter(|_| normal)
+    };
+    let hit = TEXT_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.look.as_ref() != Some(&look) {
+            cache.entries.clear();
+            cache.look = Some(look.clone());
+        }
+        cache
+            .entries
+            .get(&key)
+            .filter(|e| same(e))
+            .map(|e| e.rows.clone())
+    });
+    if let Some(rows) = hit {
+        return (*rows).clone();
+    }
+    let rows = compute_text_rows(msg, drawn, width, body_style, query, ctx);
+    TEXT_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.entries.len() >= TEXT_CACHE_MAX {
+            cache.entries.clear();
+        }
+        cache.entries.insert(
+            key,
+            TextEntry {
+                drawn: drawn.to_string(),
+                width,
+                body_style,
+                normal,
+                edited: msg.edited,
+                refs: msg.refs.clone().filter(|_| normal),
+                query: query.map(str::to_string),
+                own: ctx.own_user.filter(|_| normal).map(str::to_string),
+                rows: std::rc::Rc::new(rows.clone()),
+            },
+        );
+    });
+    rows
+}
+
+/// The most text rows kept. When it is reached the cache starts again, which is cheaper than
+/// working out which are old, and a room that fits keeps all its messages.
+const TEXT_CACHE_MAX: usize = 8192;
+
+thread_local! {
+    /// The text rows of the messages drawn so far, by the hash of their text and width. Only the
+    /// thread that draws uses it.
+    static TEXT_CACHE: std::cell::RefCell<TextCache> = std::cell::RefCell::new(TextCache::default());
+}
+
+#[derive(Default)]
+struct TextCache {
+    /// The styles the cached rows were made with; another look empties the cache.
+    look: Option<TextLook>,
+    entries: std::collections::HashMap<u64, TextEntry>,
+}
+
+/// The theme styles the text rows read besides the body style, which is part of the entry.
+#[derive(Clone, PartialEq)]
+struct TextLook {
+    edited: ratatui::style::Style,
+    search_match: ratatui::style::Style,
+    custom_emoji: ratatui::style::Style,
+    mentions: [ratatui::style::Style; 4],
+    markdown: [ratatui::style::Style; 5],
+}
+
+impl TextLook {
+    fn of(theme: &crate::config::Theme) -> TextLook {
+        TextLook {
+            edited: theme.messages_edited,
+            search_match: theme.search_match,
+            custom_emoji: theme.messages_custom_emoji,
+            mentions: [
+                theme.messages_mention,
+                theme.messages_mention_self,
+                theme.messages_mention_group,
+                theme.messages_channel,
+            ],
+            markdown: [
+                theme.messages_bold,
+                theme.messages_italic,
+                theme.messages_strike,
+                theme.messages_code,
+                theme.messages_link,
+            ],
+        }
+    }
+}
+
+/// One kept text: the inputs the rows were made from, compared whole on every use, so a row is
+/// only reused for exactly the same inputs.
+struct TextEntry {
+    drawn: String,
+    width: usize,
+    body_style: ratatui::style::Style,
+    normal: bool,
+    edited: bool,
+    refs: Option<crate::data::Refs>,
+    query: Option<String>,
+    own: Option<String>,
+    rows: std::rc::Rc<Vec<Vec<Span<'static>>>>,
+}
+
+/// The text rows, made from scratch: see `text_rows`.
+fn compute_text_rows(
+    msg: &Message,
+    drawn: &str,
+    width: usize,
+    body_style: ratatui::style::Style,
+    query: Option<&str>,
+    ctx: &RowCtx,
+) -> Vec<Vec<Span<'static>>> {
+    // Inline markdown (`ui::markdown`) and mentions and channel references (`ui::mention`) go
+    // through wrapping as zero-width markers, so a style or a token cut by a wrap keeps its style
+    // on both rows, and the delimiters markdown hides are not measured. Only an ordinary message
+    // has any.
+    let marked = if msg.kind == MessageKind::Normal {
+        let parsed = crate::ui::markdown::scan(drawn);
+        let tokens = crate::ui::mention::tokens(drawn, msg.refs.as_ref(), ctx.own_user);
+        crate::ui::markdown::mark(drawn, &parsed, &tokens)
+    } else {
+        Cow::Borrowed(drawn)
+    };
+    let (mut inside, mut open) = (false, crate::ui::markdown::Open::default());
+    let mut rows: Vec<Vec<Span<'static>>> = wrap_clean(&marked, width)
         .into_iter()
         .map(|row| {
-            let (row, marks) = crate::ui::mention::strip(&row, &mut open);
+            let (row, marks) = crate::ui::markdown::strip(&row, &mut open);
             let spans = highlight_row(row, body_style, query, ctx.theme, &marks);
             crate::ui::emoji::expand(spans, ctx.theme.messages_custom_emoji, &mut inside)
         })
@@ -357,22 +533,6 @@ fn body_rows(
             )]);
         }
     }
-    // The image boxes of the attachments come after the caption and the text (and the edited
-    // marker), before the reactions. Their rows are decided from metadata, never from the bytes.
-    rows.extend(crate::ui::attachment::image_rows(
-        msg,
-        width,
-        &ctx.attach,
-        ctx.theme.messages_notice,
-    ));
-    rows.extend(crate::ui::attachment::video_rows(
-        msg,
-        width,
-        &ctx.attach,
-        ctx.theme.messages_notice,
-    ));
-    rows.extend(reaction_rows(msg, width, ctx));
-    rows.extend(thread_rows(msg, width, ctx));
     rows
 }
 
@@ -545,24 +705,24 @@ fn reaction_rows(msg: &Message, width: usize, ctx: &RowCtx) -> Vec<Vec<Span<'sta
 }
 
 /// One wrapped body row as spans: the text outside a search match in `body_style`, each match in
-/// `theme.search_match`, and each of `marks` (the mentions of the row, from `mention::strip`) in
-/// its kind's style over `body_style`; a search match wins where the two meet. Without a query or
-/// a mention in this row it is the one plain span. A search match that crosses a wrap boundary is
-/// found in neither row and so is not highlighted (it still counts when jumping, which looks at
-/// the whole body).
+/// `theme.search_match`, and each of `marks` (the styles and mentions of the row, from
+/// `markdown::strip`) laid over `body_style`: the markdown styles first, in their fixed order, then
+/// the kind of mention; a search match wins where it meets either. Without a query or a mark in
+/// this row it is the one plain span. A search match that crosses a wrap boundary is found in
+/// neither row and so is not highlighted (it still counts when jumping, which looks at the whole
+/// body).
 fn highlight_row(
     row: String,
     body_style: ratatui::style::Style,
     query: Option<&str>,
     theme: &crate::config::Theme,
-    marks: &[(std::ops::Range<usize>, crate::ui::mention::Kind)],
+    marks: &[(std::ops::Range<usize>, crate::ui::markdown::Mark)],
 ) -> Vec<Span<'static>> {
     let ranges = query.map_or_else(Vec::new, |q| crate::app::search::find(&row, q));
     if ranges.is_empty() && marks.is_empty() {
         return vec![Span::styled(row, body_style)];
     }
-    // Cut the row wherever a search match or a mention starts or ends, then style each piece: a
-    // search match wins, then the kind of mention laid over the body style, else the body style.
+    // Cut the row wherever a search match or a mark starts or ends, then style each piece.
     let mut cuts: Vec<usize> = ranges
         .iter()
         .map(|r| (r.start, r.end))
@@ -577,10 +737,8 @@ fn highlight_row(
         .map(|(a, b)| {
             let style = if ranges.iter().any(|r| r.start <= a && b <= r.end) {
                 theme.search_match
-            } else if let Some((_, kind)) = marks.iter().find(|(r, _)| r.start <= a && b <= r.end) {
-                body_style.patch(kind.style(theme))
             } else {
-                body_style
+                crate::ui::markdown::piece_style(marks, a, b, body_style, theme)
             };
             Span::styled(row[a..b].to_string(), style)
         })
@@ -2136,8 +2294,17 @@ mod tests {
         );
         for row in &rows {
             for sp in &row.spans {
-                if sp.content.contains("example") || sp.content.contains("ping") {
+                if sp.content.contains("example") {
                     assert_eq!(sp.style, theme.messages_body, "{:?}", sp.content);
+                }
+                // The code span is drawn as code, with no mention style over it.
+                if sp.content.contains("ping") {
+                    assert_eq!(
+                        sp.style,
+                        theme.messages_body.patch(theme.messages_code),
+                        "{:?}",
+                        sp.content
+                    );
                 }
             }
         }
@@ -2301,6 +2468,356 @@ mod tests {
             Some(theme.messages_body.patch(theme.messages_mention))
         );
         assert_eq!(text(&rows[0]).trim_end().rsplit(' ').nth(1), Some("@bobby"));
+    }
+
+    /// The compact rows of `m` at `width`, with `query` as the active search.
+    fn rows_searching(m: &Message, width: u16, query: Option<&str>) -> Vec<Line<'static>> {
+        let format = TimeFormat::default();
+        let theme = Theme::default();
+        let ctx = RowCtx {
+            layout: MessageLayout::Compact,
+            author_col: 5,
+            time_col: 5,
+            time_format: &format,
+            zone: Zone::Utc,
+            theme: &theme,
+            search: query,
+            aliases: &crate::ui::emoji::NO_ALIASES,
+            emoji: crate::app::emoji::EmojiView::none(),
+            attach: crate::ui::attachment::AttachView::none(),
+            own_user: None,
+            unread_before: None,
+            unread_threads: None,
+            in_thread: false,
+            grouping: None,
+            own_id: None,
+        };
+        render_rows(m, width, &ctx)
+    }
+
+    #[test]
+    fn bold_italic_strike_code_and_links_are_drawn_without_their_delimiters() {
+        let theme = Theme::default();
+        let body = theme.messages_body;
+        let m = msg(
+            "alice",
+            "this is *important*, _maybe_, ~old~, `cargo test` and [docs](https://example.com/d)",
+        );
+        let rows = rows_searching(&m, 100, None);
+        assert_eq!(rows.len(), 1);
+        assert!(
+            text(&rows[0]).ends_with("this is important, maybe, old, cargo test and docs"),
+            "{}",
+            text(&rows[0])
+        );
+        assert_eq!(
+            style_of(&rows[0], "important"),
+            Some(body.patch(theme.messages_bold))
+        );
+        assert_eq!(
+            style_of(&rows[0], "maybe"),
+            Some(body.patch(theme.messages_italic))
+        );
+        assert_eq!(
+            style_of(&rows[0], "old"),
+            Some(body.patch(theme.messages_strike))
+        );
+        assert_eq!(
+            style_of(&rows[0], "cargo test"),
+            Some(body.patch(theme.messages_code))
+        );
+        assert_eq!(
+            style_of(&rows[0], "docs"),
+            Some(body.patch(theme.messages_link))
+        );
+        assert_eq!(style_of(&rows[0], "this is "), Some(body));
+    }
+
+    #[test]
+    fn a_styled_span_cut_by_wrapping_is_styled_on_every_row() {
+        let theme = Theme::default();
+        let m = msg("alice", "*aaa bbb ccc ddd eee fff*");
+        let rows = rows_searching(&m, 22, None);
+        assert!(rows.len() >= 2, "{:?}", texts(&rows));
+        for row in &rows {
+            for sp in &row.spans {
+                // The body words only: the author is cut to its column and is not one of them.
+                if ["aaa", "bbb", "ccc", "ddd", "eee", "fff"]
+                    .iter()
+                    .any(|w| sp.content.contains(w))
+                {
+                    assert_eq!(
+                        sp.style,
+                        theme.messages_body.patch(theme.messages_bold),
+                        "{:?}",
+                        sp.content
+                    );
+                }
+            }
+        }
+        assert!(!texts(&rows).join("").contains('*'));
+    }
+
+    #[test]
+    fn a_mention_inside_bold_has_both_styles() {
+        let theme = Theme::default();
+        let body = theme.messages_body;
+        let m = with_refs("*ping @bob*", &["bob"], &[]);
+        let rows = rows_searching(&m, 60, None);
+        assert!(text(&rows[0]).ends_with("ping @bob"));
+        assert_eq!(
+            style_of(&rows[0], "ping"),
+            Some(body.patch(theme.messages_bold))
+        );
+        assert_eq!(
+            style_of(&rows[0], "@bob"),
+            Some(
+                body.patch(theme.messages_bold)
+                    .patch(theme.messages_mention)
+            )
+        );
+    }
+
+    #[test]
+    fn a_search_match_inside_a_bold_word_leaves_the_rest_of_the_word_bold() {
+        let theme = Theme::default();
+        let m = msg("alice", "an *important* word");
+        let rows = rows_searching(&m, 60, Some("port"));
+        assert_eq!(style_of(&rows[0], "port"), Some(theme.search_match));
+        assert_eq!(
+            style_of(&rows[0], "im"),
+            Some(theme.messages_body.patch(theme.messages_bold))
+        );
+        assert_eq!(
+            style_of(&rows[0], "ant"),
+            Some(theme.messages_body.patch(theme.messages_bold))
+        );
+    }
+
+    #[test]
+    fn a_system_message_and_a_deleted_line_are_not_given_markdown() {
+        let mut m = msg("alice", "*x* joined `now`");
+        m.kind = MessageKind::System;
+        let rows = rows_searching(&m, 60, None);
+        assert!(text(&rows[0]).contains("*x* joined `now`"));
+        let mut d = msg("alice", "*gone*");
+        d.kind = MessageKind::Deleted;
+        let rows = rows_searching(&d, 60, None);
+        assert!(!text(&rows[0]).contains("gone"));
+    }
+
+    #[test]
+    fn text_that_is_not_markdown_is_drawn_unchanged_with_one_body_span() {
+        let theme = Theme::default();
+        let m = msg("alice", "use snake_case_name and 2 * 3 = 6 at file.txt");
+        let rows = rows_searching(&m, 100, None);
+        assert!(text(&rows[0]).ends_with("use snake_case_name and 2 * 3 = 6 at file.txt"));
+        assert!(
+            rows[0]
+                .spans
+                .iter()
+                .all(|s| s.style == theme.messages_body || !s.content.contains("snake"))
+        );
+    }
+
+    #[test]
+    fn server_text_cannot_forge_a_style_marker() {
+        let theme = Theme::default();
+        let forged = "hi \u{e0021}x\u{e0031} there".to_string();
+        let m = msg("alice", &forged);
+        let rows = rows_searching(&m, 60, None);
+        assert!(text(&rows[0]).ends_with("hi x there"));
+        for sp in &rows[0].spans {
+            assert_ne!(sp.style, theme.messages_body.patch(theme.messages_bold));
+        }
+    }
+
+    #[test]
+    fn hidden_delimiters_are_not_measured_so_the_row_count_is_what_is_drawn() {
+        // 60 raw characters, 14 drawn: it takes one row, not three.
+        let m = msg(
+            "alice",
+            "**aaaa** `bbbb` [cccc](https://example.com/some/long/path/here)",
+        );
+        let rows = rows_searching(&m, 40, None);
+        assert_eq!(rows.len(), 1, "{:?}", texts(&rows));
+        assert!(text(&rows[0]).ends_with("aaaa bbbb cccc"));
+        let format = TimeFormat::default();
+        let theme = Theme::default();
+        let ctx = RowCtx {
+            layout: MessageLayout::Compact,
+            author_col: 5,
+            time_col: 5,
+            time_format: &format,
+            zone: Zone::Utc,
+            theme: &theme,
+            search: None,
+            aliases: &crate::ui::emoji::NO_ALIASES,
+            emoji: crate::app::emoji::EmojiView::none(),
+            attach: crate::ui::attachment::AttachView::none(),
+            own_user: None,
+            unread_before: None,
+            unread_threads: None,
+            in_thread: false,
+            grouping: None,
+            own_id: None,
+        };
+        assert_eq!(message_rows(&m, 40, &ctx), rows.len());
+        assert_eq!(block_rows(&m, None, false, 40, &ctx), rows.len() + 1);
+    }
+
+    /// The compact rows of `m` at `width` under `theme`, with `query` as the active search, an
+    /// own username and an alias map: every input the text rows are kept for.
+    fn rows_under(
+        m: &Message,
+        width: u16,
+        theme: &Theme,
+        query: Option<&str>,
+        own: Option<&str>,
+        aliases: &HashMap<String, String>,
+    ) -> Vec<Line<'static>> {
+        let format = TimeFormat::default();
+        let ctx = RowCtx {
+            layout: MessageLayout::Compact,
+            author_col: 5,
+            time_col: 5,
+            time_format: &format,
+            zone: Zone::Utc,
+            theme,
+            search: query,
+            aliases,
+            emoji: crate::app::emoji::EmojiView::none(),
+            attach: crate::ui::attachment::AttachView::none(),
+            own_user: own,
+            unread_before: None,
+            unread_threads: None,
+            in_thread: false,
+            grouping: None,
+            own_id: None,
+        };
+        render_rows(m, width, &ctx)
+    }
+
+    #[test]
+    fn kept_text_rows_are_the_rows_made_fresh() {
+        let theme = Theme::default();
+        let none = HashMap::new();
+        let m = with_refs(
+            "*hi* @bob and `x` see #dev https://example.com",
+            &["bob"],
+            &["dev"],
+        );
+        let first = rows_under(&m, 30, &theme, None, Some("me"), &none);
+        // The second call is served from the cache and must be the same rows, spans and styles.
+        assert_eq!(rows_under(&m, 30, &theme, None, Some("me"), &none), first);
+        // And the same as a message that was never seen: another id, the same text.
+        let mut other = m.clone();
+        other.id = "other".to_string();
+        assert_eq!(
+            rows_under(&other, 30, &theme, None, Some("me"), &none),
+            first
+        );
+    }
+
+    #[test]
+    fn a_kept_row_is_not_reused_when_the_theme_changes() {
+        let none = HashMap::new();
+        let m = msg("alice", "say *loud* now");
+        let plain = Theme::default();
+        let red = Theme {
+            messages_bold: Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
+            ..Theme::default()
+        };
+        let a = rows_under(&m, 60, &plain, None, None, &none);
+        assert_eq!(style_of(&a[0], "loud").and_then(|s| s.fg), None);
+        let b = rows_under(&m, 60, &red, None, None, &none);
+        assert_eq!(style_of(&b[0], "loud").and_then(|s| s.fg), Some(Color::Red));
+        let c = rows_under(&m, 60, &plain, None, None, &none);
+        assert_eq!(c, a);
+    }
+
+    #[test]
+    fn a_kept_row_is_not_reused_when_the_search_changes() {
+        let theme = Theme::default();
+        let none = HashMap::new();
+        let m = msg("alice", "find the needle here");
+        let off = rows_under(&m, 60, &theme, None, None, &none);
+        let on = rows_under(&m, 60, &theme, Some("needle"), None, &none);
+        assert_ne!(on, off);
+        assert_eq!(style_of(&on[0], "needle"), Some(theme.search_match));
+        assert_eq!(rows_under(&m, 60, &theme, None, None, &none), off);
+        let other = rows_under(&m, 60, &theme, Some("here"), None, &none);
+        assert_eq!(style_of(&other[0], "here"), Some(theme.search_match));
+        assert_ne!(style_of(&other[0], "needle"), Some(theme.search_match));
+    }
+
+    #[test]
+    fn a_kept_row_is_not_reused_when_the_width_the_edit_mark_or_the_mentions_change() {
+        let theme = Theme::default();
+        let none = HashMap::new();
+        let m = with_refs(
+            "one two three four five six seven eight @bob",
+            &["bob"],
+            &[],
+        );
+        let wide = rows_under(&m, 80, &theme, None, None, &none);
+        let narrow = rows_under(&m, 24, &theme, None, None, &none);
+        assert!(narrow.len() > wide.len());
+        assert_eq!(rows_under(&m, 80, &theme, None, None, &none), wide);
+        // The edit mark.
+        let mut edited = m.clone();
+        edited.edited = true;
+        let marked = rows_under(&edited, 80, &theme, None, None, &none);
+        assert!(text(&marked[0]).contains("(edited)") || marked.len() > wide.len());
+        assert_ne!(marked, wide);
+        // The server's list of mentions: `bob` listed or not.
+        let mut unlisted = m.clone();
+        unlisted.refs = Some(crate::data::Refs::default());
+        let plain = rows_under(&unlisted, 80, &theme, None, None, &none);
+        assert_eq!(
+            style_of(&plain[0], "@bob"),
+            Some(theme.messages_body),
+            "not listed: plain"
+        );
+        assert_eq!(
+            style_of(&wide[0], "@bob"),
+            Some(theme.messages_body.patch(theme.messages_mention))
+        );
+        // The own name.
+        let me = with_refs("hi @me", &["me"], &[]);
+        let other = rows_under(&me, 80, &theme, None, Some("someone"), &none);
+        let own = rows_under(&me, 80, &theme, None, Some("me"), &none);
+        assert_ne!(own, other);
+    }
+
+    #[test]
+    fn a_kept_row_follows_an_alias_that_changes() {
+        let theme = Theme::default();
+        let m = msg("alice", "go :partyparrot: go");
+        let none = HashMap::new();
+        let before = rows_under(&m, 60, &theme, None, None, &none);
+        assert!(text(&before[0]).ends_with("go :partyparrot: go"));
+        let aliases = alias_map(&[("partyparrot", "🦜")]);
+        let after = rows_under(&m, 60, &theme, None, None, &aliases);
+        assert!(text(&after[0]).ends_with("go 🦜 go"), "{}", text(&after[0]));
+        assert_eq!(rows_under(&m, 60, &theme, None, None, &none), before);
+    }
+
+    #[test]
+    fn a_kind_and_a_send_state_do_not_share_kept_rows() {
+        let theme = Theme::default();
+        let none = HashMap::new();
+        let ordinary = msg("alice", "*same* text");
+        let mut system = ordinary.clone();
+        system.kind = MessageKind::System;
+        let a = rows_under(&ordinary, 60, &theme, None, None, &none);
+        let b = rows_under(&system, 60, &theme, None, None, &none);
+        assert!(text(&a[0]).ends_with("same text"));
+        assert!(text(&b[0]).ends_with("*same* text"), "{}", text(&b[0]));
+        let mut failed = ordinary.clone();
+        failed.send = SendState::Failed;
+        let c = rows_under(&failed, 60, &theme, None, None, &none);
+        assert_ne!(style_of(&c[0], "text"), style_of(&a[0], "text"));
     }
 
     fn alias_map(pairs: &[(&str, &str)]) -> HashMap<String, String> {
@@ -2490,12 +3007,22 @@ mod tests {
             &list,
         );
         let all = texts(&rows).join("\n");
-        assert!(all.contains("use `:rtshipit:` or :rt_unknown:"), "{all}");
+        assert!(all.contains("use :rtshipit: or :rt_unknown:"), "{all}");
         let body = &rows[1];
+        // The indent, the text before, the code span and the text after: the name in code is not
+        // a custom emoji (no italic stand-in) and the unknown name is plain.
+        assert_eq!(body.spans.len(), 4, "{:?}", body.spans);
         assert_eq!(
-            body.spans.len(),
-            2,
-            "indent and one plain span: {:?}",
+            body.spans[2].style,
+            Theme::default()
+                .messages_body
+                .patch(Theme::default().messages_code)
+        );
+        assert!(
+            body.spans
+                .iter()
+                .all(|s| !s.style.add_modifier.contains(Modifier::ITALIC)),
+            "{:?}",
             body.spans
         );
     }
@@ -2694,6 +3221,60 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// How many texts the row cache of this thread holds.
+    fn kept_texts() -> usize {
+        TEXT_CACHE.with(|c| c.borrow().entries.len())
+    }
+
+    #[test]
+    fn a_text_is_kept_once_and_found_again() {
+        TEXT_CACHE.with(|c| c.borrow_mut().entries.clear());
+        let theme = Theme::default();
+        let none = HashMap::new();
+        let a = msg("alice", "first text");
+        rows_under(&a, 60, &theme, None, None, &none);
+        assert_eq!(kept_texts(), 1);
+        // The same text again, and the same text from another message, add nothing.
+        rows_under(&a, 60, &theme, None, None, &none);
+        let mut same = a.clone();
+        same.id = "other".to_string();
+        rows_under(&same, 60, &theme, None, None, &none);
+        assert_eq!(kept_texts(), 1);
+        // Another text, or the same one at another width, is another entry.
+        rows_under(&msg("alice", "second text"), 60, &theme, None, None, &none);
+        assert_eq!(kept_texts(), 2);
+    }
+
+    #[test]
+    fn text_with_an_emoji_image_is_never_kept_so_its_frame_follows_the_clock() {
+        TEXT_CACHE.with(|c| c.borrow_mut().entries.clear());
+        let list = customs(&[("rtshipit", &[])]);
+        let images = images_in(Some(ready(true)));
+        let view = EmojiView {
+            custom: &list,
+            aliases: &crate::ui::emoji::NO_ALIASES,
+            images: &images,
+            graphics: Graphics::Supported,
+            now_ms: 0,
+        };
+        rows_in(
+            &msg("alice", "go :rtshipit: now"),
+            60,
+            MessageLayout::TwoLine,
+            view,
+        );
+        assert_eq!(kept_texts(), 0);
+        // The same text with no image to draw is plain text and is kept.
+        let plain = EmojiView::none();
+        rows_in(
+            &msg("alice", "go :rtshipit: now"),
+            60,
+            MessageLayout::TwoLine,
+            plain,
+        );
+        assert_eq!(kept_texts(), 1);
     }
 
     #[test]
@@ -2898,10 +3479,7 @@ mod tests {
     fn what_is_not_a_shortcode_stays_as_written() {
         let m = msg("alice", "at 10:100:20 use `:tada:` and :nope_x: ok");
         let rows = rows_with(&m, 80, MessageLayout::TwoLine, &HashMap::new(), None);
-        assert_eq!(
-            text(&rows[1]),
-            "  at 10:100:20 use `:tada:` and :nope_x: ok"
-        );
+        assert_eq!(text(&rows[1]), "  at 10:100:20 use :tada: and :nope_x: ok");
     }
 
     #[test]

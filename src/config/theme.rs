@@ -56,6 +56,11 @@ pub const ELEMENT_PATHS: &[&str] = &[
     "messages.mention_self",
     "messages.mention_group",
     "messages.channel",
+    "messages.bold",
+    "messages.italic",
+    "messages.strike",
+    "messages.code",
+    "messages.link",
     "messages.thread",
     "messages.thread_reply_hint",
     "messages.thread_unread",
@@ -282,6 +287,16 @@ pub struct Theme {
     pub messages_mention_group: Style,
     /// A `#channel` reference.
     pub messages_channel: Style,
+    /// Bold text (`*x*`, `**x**`) in message text and in the draft.
+    pub messages_bold: Style,
+    /// Italic text (`_x_`, `__x__`).
+    pub messages_italic: Style,
+    /// Struck-through text (`~x~`, `~~x~~`).
+    pub messages_strike: Style,
+    /// Inline code (`` `x` ``).
+    pub messages_code: Style,
+    /// A link (`[text](url)`, `<url|text>`, a bare url).
+    pub messages_link: Style,
     /// The marker row under a thread's first message: the reply count and the last reply time.
     pub messages_thread: Style,
     /// The `[thread]` tag at the start of a reply that is also shown in the channel (the reply's text is italic).
@@ -384,6 +399,11 @@ impl Default for Theme {
                 .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
             messages_mention_group: plain.fg(Color::Magenta).add_modifier(Modifier::BOLD),
             messages_channel: plain.fg(Color::Green),
+            messages_bold: plain.add_modifier(Modifier::BOLD),
+            messages_italic: plain.add_modifier(Modifier::ITALIC),
+            messages_strike: plain.add_modifier(Modifier::CROSSED_OUT),
+            messages_code: plain.fg(Color::LightRed),
+            messages_link: plain.fg(Color::Blue).add_modifier(Modifier::UNDERLINED),
             messages_thread: plain.fg(Color::Cyan),
             messages_thread_reply_hint: plain.fg(Color::Cyan).add_modifier(Modifier::BOLD),
             messages_thread_unread: plain.fg(Color::Red),
@@ -468,6 +488,11 @@ impl Theme {
             ("messages", "mention_self") => Some(&mut self.messages_mention_self),
             ("messages", "mention_group") => Some(&mut self.messages_mention_group),
             ("messages", "channel") => Some(&mut self.messages_channel),
+            ("messages", "bold") => Some(&mut self.messages_bold),
+            ("messages", "italic") => Some(&mut self.messages_italic),
+            ("messages", "strike") => Some(&mut self.messages_strike),
+            ("messages", "code") => Some(&mut self.messages_code),
+            ("messages", "link") => Some(&mut self.messages_link),
             ("messages", "thread") => Some(&mut self.messages_thread),
             ("messages", "thread_reply_hint") => Some(&mut self.messages_thread_reply_hint),
             ("messages", "thread_unread") => Some(&mut self.messages_thread_unread),
@@ -1032,8 +1057,8 @@ mod tests {
     fn every_element_is_themeable() {
         assert_eq!(
             ELEMENT_PATHS.len(),
-            70,
-            "17 chrome and border paths, the seventeen messages and thread elements, the two thread badge elements and the thread unread mark, the five help elements, the four context elements, the search match, the three results elements, the five reactions popup elements and the eleven picker elements and the four mention and channel elements"
+            75,
+            "17 chrome and border paths, the seventeen messages and thread elements, the two thread badge elements and the thread unread mark, the five help elements, the four context elements, the search match, the three results elements, the five reactions popup elements and the eleven picker elements, the four mention and channel elements and the five markdown elements"
         );
         let mut toml = String::new();
         for (i, path) in ELEMENT_PATHS.iter().enumerate() {
@@ -1199,6 +1224,46 @@ mod tests {
         assert!(out.is_empty(), "{out:?}");
         assert_eq!(theme.messages_custom_emoji.fg, Some(Color::Magenta));
         assert_eq!(theme.messages_custom_emoji.add_modifier, Modifier::ITALIC);
+    }
+
+    #[test]
+    fn the_markdown_elements_have_defaults_and_are_themeable() {
+        let t = Theme::default();
+        assert!(t.messages_bold.add_modifier.contains(Modifier::BOLD));
+        assert!(t.messages_italic.add_modifier.contains(Modifier::ITALIC));
+        assert!(
+            t.messages_strike
+                .add_modifier
+                .contains(Modifier::CROSSED_OUT)
+        );
+        assert_ne!(t.messages_code, t.messages_body);
+        assert!(t.messages_code.fg.is_some());
+        assert!(t.messages_link.add_modifier.contains(Modifier::UNDERLINED));
+        // A theme that never heard of them keeps the defaults.
+        let (theme, out) = parse_str("[messages.body]\nfg = \"green\"\n");
+        assert!(out.is_empty(), "{out:?}");
+        assert_eq!(theme.messages_code, t.messages_code);
+        assert_eq!(theme.messages_link, t.messages_link);
+        // Each one is themeable, and a partial override keeps the rest of its default.
+        let (theme, out) = parse_str(
+            "[messages.code]\nbg = \"#222222\"\n[messages.bold]\nfg = \"red\"\n\
+             [messages.italic]\nfg = \"green\"\n[messages.strike]\nfg = \"gray\"\n\
+             [messages.link]\nfg = \"cyan\"\n",
+        );
+        assert!(out.is_empty(), "{out:?}");
+        assert_eq!(theme.messages_code.bg, Some(Color::Rgb(0x22, 0x22, 0x22)));
+        assert_eq!(theme.messages_code.fg, t.messages_code.fg);
+        assert_eq!(theme.messages_bold.fg, Some(Color::Red));
+        assert!(theme.messages_bold.add_modifier.contains(Modifier::BOLD));
+        assert_eq!(theme.messages_italic.fg, Some(Color::Green));
+        assert_eq!(theme.messages_strike.fg, Some(Color::Gray));
+        assert_eq!(theme.messages_link.fg, Some(Color::Cyan));
+        assert!(
+            theme
+                .messages_link
+                .add_modifier
+                .contains(Modifier::UNDERLINED)
+        );
     }
 
     #[test]

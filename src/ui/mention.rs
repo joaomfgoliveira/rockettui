@@ -63,7 +63,7 @@ pub(crate) fn start_marker(kind: Kind) -> char {
     }
 }
 
-fn marker_kind(c: char) -> Option<Kind> {
+pub(crate) fn marker_kind(c: char) -> Option<Kind> {
     match c {
         START_USER => Some(Kind::User),
         START_OWN => Some(Kind::Own),

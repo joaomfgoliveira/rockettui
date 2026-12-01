@@ -4,6 +4,11 @@
 //! unit is a grapheme, or a custom emoji (`:name:`) that the bar draws as a two-column image
 //! (`draft-emoji`). What is a unit depends on the `EmojiView` (the list, the images, the terminal),
 //! so every function that lays out or moves takes one; `EmojiView::none()` gives plain graphemes.
+//!
+//! The delimiters of inline markdown (`ui::markdown`) are units of zero columns while they are
+//! hidden, which they are except in the construct the cursor is in (`message-markdown`). The
+//! cursor is never next to a hidden delimiter, so a motion never steps over one unseen, and the
+//! wrapping, the cursor column and the scroll all follow from the widths with no other code path.
 use crate::app::emoji::{EmojiView, Graphics, Look};
 use crate::ui::emoji::{Found, custom_cells, lookup_found, shortcode_spans};
 use crate::ui::sanitize::{sanitize, sanitize_line};
@@ -54,19 +59,27 @@ fn display_width(s: &str) -> usize {
 }
 
 /// One step of the layout: a byte range of a line, the columns it is drawn in, and for a drawn
-/// custom emoji the cells it is drawn as.
+/// custom emoji the cells it is drawn as. A hidden markdown delimiter has no columns and is not
+/// drawn.
 #[derive(Clone, Debug)]
 struct Unit {
     start: usize,
     end: usize,
     width: usize,
     cells: Option<String>,
+    hidden: bool,
 }
 
 /// The units of `line`: its graphemes, with each custom emoji that is drawn as an image (a
 /// shortcode that counts, of a custom emoji whose look is not its text) as one unit. `in_code` is
-/// the backtick state at the start of the line.
-fn units_of(line: &str, in_code: bool, view: &EmojiView) -> Vec<Unit> {
+/// the backtick state at the start of the line. A grapheme inside one of the `hidden` byte ranges
+/// (markdown delimiters) is a unit of no width.
+fn units_of(
+    line: &str,
+    in_code: bool,
+    view: &EmojiView,
+    hidden: &[std::ops::Range<usize>],
+) -> Vec<Unit> {
     let spans = if line.contains(':')
         && view.graphics == Graphics::Supported
         && !view.custom.list().is_empty()
@@ -85,6 +98,8 @@ fn units_of(line: &str, in_code: bool, view: &EmojiView) -> Vec<Unit> {
     };
     let mut spans = spans.into_iter().peekable();
     let mut out = Vec::new();
+    // `hidden` is sorted and does not overlap, and the graphemes come in order: one walk over it.
+    let mut next_hidden = 0;
     let mut graphemes = line.grapheme_indices(true);
     while let Some((i, g)) = graphemes.next() {
         // A span that began inside an earlier unit is not on a grapheme edge: ignore it.
@@ -102,13 +117,22 @@ fn units_of(line: &str, in_code: bool, view: &EmojiView) -> Vec<Unit> {
                 end,
                 width: EMOJI_WIDTH,
                 cells: Some(cells),
+                hidden: false,
             });
         } else {
+            let end = i + g.len();
+            while next_hidden < hidden.len() && hidden[next_hidden].end <= i {
+                next_hidden += 1;
+            }
+            let is_hidden = hidden
+                .get(next_hidden)
+                .is_some_and(|h| h.start <= i && end <= h.end);
             out.push(Unit {
                 start: i,
-                end: i + g.len(),
-                width: display_width(g),
+                end,
+                width: if is_hidden { 0 } else { display_width(g) },
                 cells: None,
+                hidden: is_hidden,
             });
         }
     }
@@ -245,29 +269,70 @@ impl InputBuffer {
         self.lines.iter().map(String::len).sum::<usize>() + self.lines.len() - 1
     }
 
+    /// What inline markdown finds in line `row` (nothing in a fence or a fenced block), and the
+    /// delimiter ranges of it that are hidden: all of them, except those of the construct the
+    /// cursor is in when `row` is the cursor's line.
+    fn markdown_of(
+        &self,
+        row: usize,
+        fenced: bool,
+    ) -> (crate::ui::markdown::Parsed, Vec<std::ops::Range<usize>>) {
+        let line = &self.lines[row];
+        if fenced || crate::ui::markdown::is_fence(line) {
+            return (crate::ui::markdown::Parsed::default(), Vec::new());
+        }
+        let parsed = crate::ui::markdown::scan_line(line);
+        let hidden = if row == self.row {
+            parsed.hidden_away_from(self.col)
+        } else {
+            parsed.hidden.clone()
+        };
+        (parsed, hidden)
+    }
+
+    /// True when line `row` is inside a fenced block that opened on an earlier line.
+    fn fenced_at(&self, row: usize) -> bool {
+        self.lines[..row]
+            .iter()
+            .filter(|l| crate::ui::markdown::is_fence(l))
+            .count()
+            % 2
+            == 1
+    }
+
     /// The units of line `row`. A fenced block can open on an earlier line, so the backtick state
     /// comes from the lines above.
     fn line_units(&self, row: usize, view: &EmojiView) -> Vec<Unit> {
         let line = &self.lines[row];
+        let (_, hidden) = self.markdown_of(row, self.fenced_at(row));
         if !line.contains(':') {
-            return units_of(line, false, view);
+            return units_of(line, false, view, &hidden);
         }
         let ticks: usize = self.lines[..row]
             .iter()
             .map(|l| l.matches('`').count())
             .sum();
-        units_of(line, ticks % 2 == 1, view)
+        units_of(line, ticks % 2 == 1, view, &hidden)
     }
 
     /// The units of every line.
     fn all_units(&self, view: &EmojiView) -> Vec<Vec<Unit>> {
+        self.all_layout(view).into_iter().map(|(u, _)| u).collect()
+    }
+
+    /// The units of every line with what markdown found in it.
+    fn all_layout(&self, view: &EmojiView) -> Vec<(Vec<Unit>, crate::ui::markdown::Parsed)> {
         let mut in_code = false;
-        self.lines
-            .iter()
-            .map(|line| {
-                let units = units_of(line, in_code, view);
+        let mut fenced = false;
+        (0..self.lines.len())
+            .map(|r| {
+                let line = &self.lines[r];
+                let is_fence = crate::ui::markdown::is_fence(line);
+                fenced ^= is_fence;
+                let (parsed, hidden) = self.markdown_of(r, fenced || is_fence);
+                let units = units_of(line, in_code, view, &hidden);
                 in_code ^= line.matches('`').count() % 2 == 1;
-                units
+                (units, parsed)
             })
             .collect()
     }
@@ -462,6 +527,9 @@ impl InputBuffer {
         }
         let want = width_before(&self.line_units(self.row, view), self.col);
         self.row = target;
+        // The old column says nothing about the new line, so no construct of it is shown while the
+        // column is found; the cursor then shows the one it lands in.
+        self.col = usize::MAX;
         self.col = col_at_display(&self.line_units(self.row, view), want);
     }
 
@@ -491,16 +559,18 @@ impl InputBuffer {
         let width = usize::from(width).max(1);
         let mut rows = Vec::new();
         let mut in_code = false;
-        for (r, (line, units)) in self.lines.iter().zip(self.all_units(view)).enumerate() {
+        for (r, (line, (units, parsed))) in self.lines.iter().zip(self.all_layout(view)).enumerate()
+        {
             let tokens = drawn.map_or_else(Vec::new, |own| {
                 crate::ui::mention::tokens_in(line, None, own, &mut in_code)
             });
-            // The token being written (an index into `tokens`), which may run over several rows.
-            let mut open = false;
+            // The markers of the styles and mentions of the line, put in as the units go by: an
+            // end marker may land at the start of the next row, which `markdown::strip` allows.
+            let inserts = crate::ui::markdown::inserts(&parsed, &tokens);
             let mut next = 0;
             let spans = wrap_spans(&units, line.len(), width);
             let full = spans.last().is_some_and(|s| s.width >= width);
-            for s in &spans {
+            for (i, s) in spans.iter().enumerate() {
                 if drawn.is_none() {
                     rows.push(line[s.start..s.end].to_string());
                     continue;
@@ -510,19 +580,20 @@ impl InputBuffer {
                     .iter()
                     .filter(|u| u.start >= s.start && u.end <= s.end)
                 {
-                    if !open && tokens.get(next).is_some_and(|(t, _)| t.start <= u.start) {
-                        row.push(crate::ui::mention::start_marker(tokens[next].1));
-                        open = true;
+                    while next < inserts.len() && inserts[next].0 <= u.start {
+                        row.push(inserts[next].2);
+                        next += 1;
+                    }
+                    if u.hidden {
+                        continue;
                     }
                     match &u.cells {
                         Some(cells) => row.push_str(cells),
                         None => row.push_str(&sanitize_line(&line[u.start..u.end])),
                     }
-                    if open && tokens[next].0.end <= u.end {
-                        row.push(crate::ui::mention::END);
-                        open = false;
-                        next += 1;
-                    }
+                }
+                if i + 1 == spans.len() {
+                    row.extend(inserts[next..].iter().map(|&(_, _, c)| c));
                 }
                 rows.push(row);
             }
@@ -954,7 +1025,7 @@ mod tests {
 
     /// The byte ranges that `line` draws as an emoji, the line opening outside code.
     fn drawn(line: &str, view: &EmojiView) -> Vec<(usize, usize)> {
-        units_of(line, false, view)
+        units_of(line, false, view, &[])
             .iter()
             .filter(|u| u.cells.is_some())
             .map(|u| (u.start, u.end))
@@ -968,7 +1039,7 @@ mod tests {
         assert_eq!(drawn("ship :rtshipit:", &v), [(5, 15)]);
         assert_eq!(drawn(":rtship:", &v), [(0, 8)]);
         assert_eq!(drawn("(:rtshipit:)", &v), [(1, 11)]);
-        let units = units_of(":rtshipit:", false, &v);
+        let units = units_of(":rtshipit:", false, &v, &[]);
         assert_eq!(units.len(), 1);
         assert_eq!(units[0].width, 2);
     }
@@ -985,7 +1056,7 @@ mod tests {
         // Without images the terminal draws the text, so the units are its graphemes.
         let off = view(&l, Graphics::Unsupported);
         assert!(drawn(":rtshipit:", &off).is_empty());
-        assert_eq!(units_of(":rtshipit:", false, &off).len(), 10);
+        assert_eq!(units_of(":rtshipit:", false, &off, &[]).len(), 10);
         assert!(drawn(":rtshipit:", &nv()).is_empty());
     }
 
@@ -1122,5 +1193,200 @@ mod tests {
         assert_eq!(b.col(), 10);
         b.backspace(&v);
         assert_eq!(b.text(), "");
+    }
+
+    // Inline markdown in the draft.
+
+    /// The clean text and the ranges of the first drawn row of `b` at `width`.
+    fn shown(
+        b: &InputBuffer,
+        width: u16,
+    ) -> (
+        String,
+        Vec<(std::ops::Range<usize>, crate::ui::markdown::Mark)>,
+    ) {
+        let rows = b.drawn_rows(width, &nv(), None);
+        crate::ui::markdown::strip(&rows[0], &mut crate::ui::markdown::Open::default())
+    }
+
+    fn bold(r: std::ops::Range<usize>) -> (std::ops::Range<usize>, crate::ui::markdown::Mark) {
+        (
+            r,
+            crate::ui::markdown::Mark::Style(crate::ui::markdown::Style::Bold),
+        )
+    }
+
+    /// `b` with the cursor on `col` of its first line.
+    fn at(text: &str, col: usize) -> InputBuffer {
+        let mut b = buf(text);
+        b.row = 0;
+        b.col = col;
+        b
+    }
+
+    #[test]
+    fn a_span_away_from_the_cursor_is_styled_without_its_delimiters() {
+        let (clean, marks) = shown(&at("say *hi* there", 14), 40);
+        assert_eq!(clean, "say hi there");
+        assert_eq!(marks, vec![bold(4..6)]);
+    }
+
+    #[test]
+    fn a_span_with_the_cursor_in_it_shows_its_delimiters_and_stays_styled() {
+        // "say *hi* there": the span is bytes 4..8; the cursor shows it from byte 4 to byte 8.
+        for col in 4..=8 {
+            let (clean, marks) = shown(&at("say *hi* there", col), 40);
+            assert_eq!(clean, "say *hi* there", "col {col}");
+            assert_eq!(marks, vec![bold(5..7)], "col {col}");
+        }
+        for col in [0, 3, 9, 14] {
+            assert_eq!(
+                shown(&at("say *hi* there", col), 40).0,
+                "say hi there",
+                "col {col}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_cursor_column_follows_what_is_drawn() {
+        // Away from the span the delimiters take no columns; in it they do.
+        assert_eq!(at("say *hi* there", 14).cursor_visual(40, &nv()), (12, 0));
+        assert_eq!(at("say *hi* there", 6).cursor_visual(40, &nv()), (6, 0));
+        assert_eq!(at("say *hi* there", 8).cursor_visual(40, &nv()), (8, 0));
+        assert_eq!(at("say *hi* there", 9).cursor_visual(40, &nv()), (7, 0));
+    }
+
+    #[test]
+    fn the_row_count_and_the_wrapping_use_the_drawn_width() {
+        // Eight columns drawn (`aaaa bbb`) from twelve bytes: one row in a bar of nine columns.
+        let b = at("**aaaa** bbb", 12);
+        assert_eq!(b.visual_row_count(9, &nv()), 1);
+        assert_eq!(b.drawn_rows(9, &nv(), None).len(), 1);
+        // With the cursor in the span its delimiters are drawn, and the line wraps.
+        let b = at("**aaaa** bbb", 4);
+        assert_eq!(b.visual_row_count(9, &nv()), 2);
+        assert_eq!(b.drawn_rows(9, &nv(), None).len(), 2);
+    }
+
+    #[test]
+    fn a_motion_never_steps_over_a_hidden_delimiter() {
+        let mut b = at("a *bc* d", 0);
+        let mut cols = vec![b.col()];
+        for _ in 0..8 {
+            b.right(&nv());
+            cols.push(b.col());
+        }
+        // Every byte of the line is a stop: the cursor is on the delimiters, shown, not past them.
+        assert_eq!(cols, vec![0, 1, 2, 3, 4, 5, 6, 7, 8]);
+        for _ in 0..8 {
+            b.left(&nv());
+        }
+        assert_eq!(b.col(), 0);
+    }
+
+    #[test]
+    fn backspace_after_a_closing_delimiter_deletes_it_and_the_span_is_gone() {
+        let mut b = at("say *hi* there", 8);
+        assert_eq!(shown(&b, 40).0, "say *hi* there");
+        b.backspace(&nv());
+        assert_eq!(b.text(), "say *hi there");
+        let (clean, marks) = shown(&b, 40);
+        assert_eq!(clean, "say *hi there");
+        assert!(marks.is_empty());
+    }
+
+    #[test]
+    fn typing_the_closing_delimiter_leaves_the_span_shown_under_the_cursor() {
+        let mut b = buf("say *hi");
+        b.insert_char('*');
+        let (clean, marks) = shown(&b, 40);
+        assert_eq!(clean, "say *hi*");
+        assert_eq!(marks, vec![bold(5..7)]);
+        b.insert_char(' ');
+        assert_eq!(shown(&b, 40).0, "say hi ");
+    }
+
+    #[test]
+    fn the_text_and_what_is_sent_are_the_draft_as_typed() {
+        let mut b = at("say *hi* there", 14);
+        assert_eq!(b.text(), "say *hi* there");
+        assert_eq!(b.take(), "say *hi* there");
+    }
+
+    #[test]
+    fn a_fenced_block_in_the_draft_is_not_styled() {
+        let b = buf("```\n*a*\n```\n*b*");
+        let rows = b.drawn_rows(20, &nv(), None);
+        let mut open = crate::ui::markdown::Open::default();
+        let clean: Vec<String> = rows
+            .iter()
+            .map(|r| crate::ui::markdown::strip(r, &mut open).0)
+            .collect();
+        assert_eq!(clean, vec!["```", "*a*", "```", "*b*"]);
+    }
+
+    #[test]
+    fn a_style_on_one_line_does_not_reach_the_next() {
+        let b = buf("*a\nb*");
+        assert!(
+            b.drawn_rows(20, &nv(), None)
+                .iter()
+                .all(|r| r.chars().all(|c| !c.is_control()))
+        );
+        assert_eq!(
+            b.drawn_rows(20, &nv(), None),
+            vec!["*a".to_string(), "b*".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_mention_and_a_style_share_the_draft() {
+        let b = at("*hi @bob* x", 11);
+        let rows = b.drawn_rows(40, &nv(), None);
+        let (clean, marks) =
+            crate::ui::markdown::strip(&rows[0], &mut crate::ui::markdown::Open::default());
+        assert_eq!(clean, "hi @bob x");
+        assert!(marks.contains(&bold(0..7)));
+        assert!(marks.contains(&(
+            3..7,
+            crate::ui::markdown::Mark::Mention(crate::ui::mention::Kind::User)
+        )));
+    }
+
+    #[test]
+    fn up_and_down_keep_the_display_column_across_hidden_delimiters() {
+        // The first line draws as `ab cd` (five columns) from `*ab* cd`.
+        let mut b = buf("*ab* cd\nxxxxx");
+        assert_eq!((b.row(), b.col()), (1, 5));
+        b.up(&nv());
+        assert_eq!(b.row(), 0);
+        // Display column 5 is the end of the drawn text: byte 7, the end of the line.
+        assert_eq!(b.col(), 7);
+        b.down(&nv());
+        assert_eq!((b.row(), b.col()), (1, 5));
+    }
+
+    #[test]
+    fn home_end_and_deleting_a_word_work_on_the_text_as_typed() {
+        let mut b = at("say *hi*", 8);
+        b.home();
+        assert_eq!(shown(&b, 40).0, "say hi");
+        b.end();
+        b.delete_word_back(&nv());
+        assert_eq!(b.text(), "say ");
+        assert!(shown(&b, 40).1.is_empty());
+    }
+
+    #[test]
+    fn many_spans_in_one_line_all_hide_their_delimiters_away_from_the_cursor() {
+        // The hidden ranges are walked once, in order, alongside the graphemes.
+        let text = "*a* _b_ ~c~ `d` *e* _f_ ~g~ `h` x";
+        let (clean, marks) = shown(&at(text, text.len()), 80);
+        assert_eq!(clean, "a b c d e f g h x");
+        assert_eq!(marks.len(), 8);
+        // Only the span the cursor is in shows its delimiters.
+        let (clean, _) = shown(&at(text, 13), 80);
+        assert_eq!(clean, "a b c ~d~ e f g h x".replace("~d~", "`d`"));
     }
 }

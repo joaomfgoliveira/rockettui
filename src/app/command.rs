@@ -43,6 +43,11 @@ pub const COMMANDS: &[CommandDef] = &[
         desc: "show this help",
         run: cmd_help,
     },
+    CommandDef {
+        names: &["markdown", "md"],
+        desc: "show how to write bold, italic, code and links",
+        run: cmd_markdown,
+    },
 ];
 
 /// `:reload`: reload the open room's newest messages (see `history::reload`).
@@ -98,6 +103,13 @@ pub fn cmd_reconnect(app: &mut App, _args: &[&str], _rest: &str) -> Result<(), S
 /// `:help`: open the help overlay (the app is already back in Normal mode).
 pub fn cmd_help(app: &mut App, _args: &[&str], _rest: &str) -> Result<(), String> {
     app.help = Some(0);
+    Ok(())
+}
+
+/// `:markdown` / `:md`: open the help overlay at its Markdown section.
+pub fn cmd_markdown(app: &mut App, _args: &[&str], _rest: &str) -> Result<(), String> {
+    let lines = crate::app::help::build(&app.keymap);
+    app.help = Some(crate::app::help::markdown_section(&lines).unwrap_or(0));
     Ok(())
 }
 
@@ -737,5 +749,28 @@ mod tests {
         assert_eq!(app.effects, [history_effect("r-a")]);
         assert!(app.results.is_some(), "the list is left alone");
         assert!(super::COMMANDS.iter().any(|c| c.names == ["reload"]));
+    }
+
+    #[test]
+    fn colon_markdown_opens_help_at_its_section() {
+        let mut app = App::new(ratatui::layout::Size::new(80, 24));
+        let lines = crate::app::help::build(&app.keymap);
+        let at = crate::app::help::markdown_section(&lines).expect("the section");
+        assert!(at > 0);
+        press(&mut app, ":markdown<CR>");
+        assert_eq!(app.help, Some(at));
+        assert_eq!(app.mode, Mode::Normal);
+        app.help = None;
+        press(&mut app, ":md<CR>");
+        assert_eq!(app.help, Some(at));
+    }
+
+    #[test]
+    fn markdown_is_listed_with_the_other_commands() {
+        let lines = crate::app::help::build(&crate::input::keymap::default_keymap());
+        assert!(lines.iter().any(|l| matches!(
+            l,
+            crate::app::help::HelpLine::Row { keys, .. } if keys == ":markdown :md"
+        )));
     }
 }
