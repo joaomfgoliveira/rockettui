@@ -12,6 +12,7 @@ pub mod emoji_image;
 pub mod event;
 pub mod input;
 pub mod kitty;
+pub mod notify;
 pub mod realtime;
 pub mod tui;
 pub mod ui;

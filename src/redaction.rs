@@ -620,6 +620,7 @@ fn sentinel_sweep() {
                 description: BODY.to_string(),
                 announcement: BODY.to_string(),
             },
+            notify: Default::default(),
         }]),
         Action::FoldersLoaded(vec![Folder {
             id: FolderId("f".to_string()),
@@ -716,6 +717,7 @@ fn hostile_server_text() {
                 last_activity: 1,
                 threads: Default::default(),
                 info: Default::default(),
+                notify: Default::default(),
             }]),
         );
         update(

@@ -18,6 +18,8 @@ use crate::data::{Message, RoomId, UnreadUpdate};
 /// message, because an append shifts no index.
 pub fn on_message(app: &mut App, message: Message) {
     let room = message.room_id.clone();
+    // Before any early return: a room not loaded yet and a thread reply notify too.
+    super::notify::on_live_message(app, &message);
     if !matches!(app.history.get(&room), Some(HistoryState::Loaded { .. })) {
         return;
     }
@@ -109,6 +111,7 @@ pub fn on_subscription(app: &mut App, room: &RoomId, update: UnreadUpdate) {
 /// stale. At startup no room is loaded yet, so that costs nothing.
 pub fn on_connected(app: &mut App) {
     app.rt = RtState::Live;
+    app.notified_at.clear();
     let loaded: Vec<RoomId> = app
         .history
         .iter()

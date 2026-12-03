@@ -286,6 +286,7 @@ mod tests {
             last_activity: activity,
             threads: Default::default(),
             info: Default::default(),
+            notify: Default::default(),
         }
     }
 

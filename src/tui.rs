@@ -2,7 +2,10 @@
 //! path including panics.
 
 use crate::app::emoji::Graphics;
-use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
+use crossterm::event::{
+    DisableBracketedPaste, DisableFocusChange, EnableBracketedPaste, EnableFocusChange,
+    KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+};
 use crossterm::execute;
 use ratatui::DefaultTerminal;
 use std::io::{IsTerminal, stdout};
@@ -12,15 +15,30 @@ use std::time::{Duration, Instant};
 /// Set once any image was transmitted to the terminal, so that `restore` knows to delete them.
 static IMAGES_SENT: AtomicBool = AtomicBool::new(false);
 
+/// Set once the keyboard enhancement flags were pushed, so that `restore` pops them.
+static KEYS_ENHANCED: AtomicBool = AtomicBool::new(false);
+
 /// Enter raw mode and the alternate screen, enable bracketed paste, and layer a panic hook that
 /// turns bracketed paste off before the hook `ratatui::init` installed restores the screen.
 pub fn init() -> DefaultTerminal {
     let terminal = ratatui::init();
-    let _ = execute!(stdout(), EnableBracketedPaste);
+    // Focus reports tell the notifications when the user is looking at the terminal; a terminal
+    // that does not know them ignores the request and never sends one.
+    let _ = execute!(stdout(), EnableBracketedPaste, EnableFocusChange);
+    // Ask for disambiguated keys (kitty protocol) so Shift-Enter and Ctrl-Backspace arrive as
+    // themselves. Terminals without it ignore this and keep the legacy keys.
+    if crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false) {
+        let _ = execute!(
+            stdout(),
+            PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+        );
+        KEYS_ENHANCED.store(true, Ordering::SeqCst);
+    }
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         delete_images();
-        let _ = execute!(stdout(), DisableBracketedPaste);
+        pop_enhancement();
+        let _ = execute!(stdout(), DisableFocusChange, DisableBracketedPaste);
         previous(info);
     }));
     terminal
@@ -29,8 +47,16 @@ pub fn init() -> DefaultTerminal {
 /// Leave bracketed paste, the alternate screen and raw mode. Safe to call more than once.
 pub fn restore() {
     delete_images();
-    let _ = execute!(stdout(), DisableBracketedPaste);
+    pop_enhancement();
+    let _ = execute!(stdout(), DisableFocusChange, DisableBracketedPaste);
     ratatui::restore();
+}
+
+/// Undo the keyboard enhancement `init` pushed, if it did.
+fn pop_enhancement() {
+    if KEYS_ENHANCED.swap(false, Ordering::SeqCst) {
+        let _ = execute!(stdout(), PopKeyboardEnhancementFlags);
+    }
 }
 
 /// Delete every image this client transmitted, if it transmitted any.

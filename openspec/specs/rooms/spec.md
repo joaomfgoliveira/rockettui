@@ -32,7 +32,7 @@ Encrypted rooms SHALL be listed with the encrypted marker. Opening one SHALL sho
 - **THEN** the placeholder is shown and no history request is made
 
 ### Requirement: Mark read after a delay
-A room that is open and unread SHALL be marked read on the server once it has stayed the open room for the configured delay (`mark_read_delay_ms`, default 3000 ms). Opening another room, or leaving the room, before the delay ends SHALL cancel it and send nothing. A room that is not unread SHALL NOT be marked read.
+A room that is open and unread SHALL be marked read on the server once it has stayed the open room for the configured delay (`mark_read_delay_ms`, default 1500 ms). Opening another room, or leaving the room, before the delay ends SHALL cancel it and send nothing. A room that is not unread SHALL NOT be marked read.
 
 #### Scenario: Stay in the room
 - **WHEN** the user opens an unread room and keeps it open for the delay

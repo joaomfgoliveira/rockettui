@@ -192,6 +192,8 @@ pub enum OpenError {
 /// One IO intent: a fetch, or one send attempt.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
+    /// Show one desktop notification. Answers `Action::NotifyFailed` when it cannot be shown.
+    Notify(crate::app::notify::Notice),
     /// Load the joined rooms and the sidebar folders.
     LoadRooms,
     /// Load the user's own username with `GET /api/v1/me`, once per connection (D-17): at startup
@@ -408,6 +410,7 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
         }
         Effect::OpenFile { command, file } => return vec![open_file(command, file).await],
         Effect::OpenUrl { command, url } => return vec![open_url(command, url).await],
+        Effect::Notify(notice) => return notify(notice).await,
         _ => {}
     }
     let client = match client {
@@ -500,7 +503,9 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
                     error: crate::api::DownloadError::Failed,
                 },
                 // Handled before the client was looked at.
-                Effect::OpenFile { .. } | Effect::OpenUrl { .. } => return Vec::new(),
+                Effect::OpenFile { .. } | Effect::OpenUrl { .. } | Effect::Notify(_) => {
+                    return Vec::new();
+                }
             }];
         }
     };
@@ -781,7 +786,30 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
         | Effect::SaveRecents(_)
         | Effect::OpenFile { .. }
         | Effect::OpenUrl { .. }
+        | Effect::Notify(_)
         | Effect::StartVideo(_) => Vec::new(),
+    }
+}
+
+/// Show a notification through `notifier`. The text is handed over as it is.
+pub fn show_with(
+    notifier: &dyn crate::notify::Notifier,
+    title: &str,
+    body: &str,
+) -> Result<(), crate::notify::NotifyError> {
+    notifier.show(title, body)
+}
+
+/// Run `Effect::Notify` with `notify-send`, off the async threads. A failure answers
+/// `Action::NotifyFailed` and nothing else: no text of the notice is kept.
+async fn notify(notice: crate::app::notify::Notice) -> Vec<Action> {
+    let shown = tokio::task::spawn_blocking(move || {
+        show_with(&crate::notify::NotifySend, &notice.title, &notice.body)
+    })
+    .await;
+    match shown {
+        Ok(Ok(())) => Vec::new(),
+        _ => vec![Action::NotifyFailed],
     }
 }
 

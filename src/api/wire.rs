@@ -86,6 +86,12 @@ pub struct WireSub {
     pub tunread_user: Vec<String>,
     #[serde(default, rename = "tunreadGroup")]
     pub tunread_group: Vec<String>,
+    /// The room is muted for the user: no notifications.
+    #[serde(default, rename = "disableNotifications")]
+    pub disable_notifications: bool,
+    /// The desktop notification level: `all`, `mentions`, `nothing`, or absent for the default.
+    #[serde(default, rename = "desktopNotifications")]
+    pub desktop_notifications: Option<String>,
     pub prid: Option<String>,
     pub category: Option<String>,
     pub status: Option<String>,

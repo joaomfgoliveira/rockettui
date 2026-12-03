@@ -204,6 +204,7 @@ mod tests {
             last_activity: 0,
             threads: Default::default(),
             info: Default::default(),
+            notify: Default::default(),
         }
     }
 
