@@ -484,6 +484,78 @@ impl InputBuffer {
         self.col = start;
     }
 
+    /// Delete the unit after the cursor; at the line end join with the next line.
+    pub fn delete_forward(&mut self, view: &EmojiView) {
+        let len = self.lines[self.row].len();
+        if self.col < len {
+            let end = next_boundary(&self.line_units(self.row, view), self.col, len);
+            self.lines[self.row].replace_range(self.col..end, "");
+        } else if self.row + 1 < self.lines.len() {
+            let next = self.lines.remove(self.row + 1);
+            self.lines[self.row].push_str(&next);
+        }
+    }
+
+    /// Delete the rest of the word after the cursor (skipping whitespace first); at the line end
+    /// join with the next line.
+    pub fn delete_word_forward(&mut self, view: &EmojiView) {
+        if self.col >= self.lines[self.row].len() {
+            self.delete_forward(view);
+            return;
+        }
+        let end = self.word_end(view);
+        self.lines[self.row].replace_range(self.col..end, "");
+    }
+
+    /// The byte offset where the next word motion to the right stops: past the whitespace after
+    /// the cursor, then past the word, on a unit edge.
+    fn word_end(&self, view: &EmojiView) -> usize {
+        let line = &self.lines[self.row];
+        let mut end = line.len();
+        let mut in_word = false;
+        for (i, ch) in line[self.col..].char_indices() {
+            if ch.is_whitespace() {
+                if in_word {
+                    end = self.col + i;
+                    break;
+                }
+            } else {
+                in_word = true;
+            }
+        }
+        floor_boundary(&self.line_units(self.row, view), end).max(self.col)
+    }
+
+    /// Move to the start of the previous word, crossing to the previous line at column 0.
+    pub fn word_left(&mut self, view: &EmojiView) {
+        if self.col == 0 {
+            self.left(view);
+            return;
+        }
+        let mut start = self.col;
+        let mut in_word = false;
+        for (i, ch) in self.lines[self.row][..self.col].char_indices().rev() {
+            if ch.is_whitespace() {
+                if in_word {
+                    break;
+                }
+            } else {
+                in_word = true;
+            }
+            start = i;
+        }
+        self.col = floor_boundary(&self.line_units(self.row, view), start);
+    }
+
+    /// Move to the end of the next word, crossing to the next line at the line end.
+    pub fn word_right(&mut self, view: &EmojiView) {
+        if self.col >= self.lines[self.row].len() {
+            self.right(view);
+            return;
+        }
+        self.col = self.word_end(view);
+    }
+
     pub fn delete_to_line_start(&mut self) {
         self.lines[self.row].replace_range(..self.col, "");
         self.col = 0;
@@ -822,6 +894,30 @@ mod tests {
         assert_eq!(b.col(), 0);
         b.delete_to_line_start();
         assert_eq!(b.text(), "lo");
+    }
+
+    #[test]
+    fn delete_forward_and_word_motions() {
+        let mut b = buf("ab cd\nef");
+        b.home();
+        b.goto_line(0);
+        b.home();
+        b.delete_forward(&nv());
+        assert_eq!(b.text(), "b cd\nef");
+        b.word_right(&nv());
+        assert_eq!(b.col(), 1);
+        b.word_right(&nv());
+        assert_eq!(b.col(), 4);
+        b.word_right(&nv());
+        assert_eq!((b.row(), b.col()), (1, 0));
+        b.word_left(&nv());
+        assert_eq!((b.row(), b.col()), (0, 4));
+        b.word_left(&nv());
+        assert_eq!(b.col(), 2);
+        b.delete_word_forward(&nv());
+        assert_eq!(b.text(), "b \nef");
+        b.delete_word_forward(&nv());
+        assert_eq!(b.text(), "b ef");
     }
 
     #[test]

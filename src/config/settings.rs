@@ -13,7 +13,7 @@ use unicode_width::UnicodeWidthStr;
 
 pub const DEFAULT_HISTORY_SIZE: u16 = 50;
 pub const DEFAULT_KEY_TIMEOUT_MS: u64 = 1000;
-pub const DEFAULT_MARK_READ_DELAY_MS: u64 = 3000;
+pub const DEFAULT_MARK_READ_DELAY_MS: u64 = 1500;
 pub const DEFAULT_MESSAGE_GROUPING_SECONDS: u32 = 180;
 pub const DEFAULT_IMAGE_MAX_ROWS: u16 = 12;
 /// Inclusive bounds of the integer settings (D-13; the key timeout is A1).
@@ -139,6 +139,102 @@ pub struct Settings {
     pub emoji_aliases: HashMap<String, String>,
     /// config.toml table `[open]`: the program that opens a downloaded attachment, per kind.
     pub open: OpenSettings,
+    /// config.toml table `[notifications]`: which live messages raise a desktop notification.
+    pub notifications: NotificationSettings,
+}
+
+/// The kinds of message that can raise a desktop notification, in the order of precedence a
+/// message that fits several is given (most specific first).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotifyKind {
+    Mention,
+    GroupMention,
+    Thread,
+    Direct,
+    Channel,
+}
+
+impl NotifyKind {
+    /// Every kind, in config order.
+    pub const ALL: [NotifyKind; 5] = [
+        NotifyKind::Direct,
+        NotifyKind::Mention,
+        NotifyKind::GroupMention,
+        NotifyKind::Thread,
+        NotifyKind::Channel,
+    ];
+
+    /// The name used in `config.toml`.
+    pub fn name(self) -> &'static str {
+        match self {
+            NotifyKind::Direct => "direct",
+            NotifyKind::Mention => "mention",
+            NotifyKind::GroupMention => "group_mention",
+            NotifyKind::Thread => "thread",
+            NotifyKind::Channel => "channel",
+        }
+    }
+
+    fn bit(self) -> u8 {
+        1 << (self as u8)
+    }
+}
+
+/// A set of notification kinds. `all` in the config sets every bit, so a kind added later is
+/// covered with no change to the file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotifyEvents(u8);
+
+impl NotifyEvents {
+    pub fn contains(self, kind: NotifyKind) -> bool {
+        self.0 & kind.bit() != 0
+    }
+
+    fn all() -> Self {
+        NotifyEvents(NotifyKind::ALL.iter().fold(0, |bits, k| bits | k.bit()))
+    }
+
+    #[cfg(test)]
+    pub fn of(kinds: &[NotifyKind]) -> Self {
+        NotifyEvents(kinds.iter().fold(0, |bits, k| bits | k.bit()))
+    }
+}
+
+impl Default for NotifyEvents {
+    fn default() -> Self {
+        NotifyEvents(NotifyKind::Direct.bit() | NotifyKind::Mention.bit())
+    }
+}
+
+/// What a notification shows besides who and where.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotifyBody {
+    /// A fixed text that names nothing.
+    None,
+    /// A short phrase saying why (mentioned you, sent you a message, ...).
+    Sender,
+    /// The message text.
+    Full,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotificationSettings {
+    pub enabled: bool,
+    pub events: NotifyEvents,
+    pub body: NotifyBody,
+    /// Notify for the open room even while the terminal has focus.
+    pub when_focused: bool,
+}
+
+impl Default for NotificationSettings {
+    fn default() -> Self {
+        NotificationSettings {
+            enabled: true,
+            events: NotifyEvents::default(),
+            body: NotifyBody::Sender,
+            when_focused: false,
+        }
+    }
 }
 
 /// The programs `[open]` names: each an argument list (the program, then its leading arguments),
@@ -215,6 +311,7 @@ impl Default for Settings {
             ffmpeg: DEFAULT_FFMPEG.to_string(),
             ffprobe: DEFAULT_FFPROBE.to_string(),
             emoji_aliases: HashMap::new(),
+            notifications: NotificationSettings::default(),
             open: OpenSettings::default(),
         }
     }
@@ -238,6 +335,7 @@ const KNOWN_KEYS: &[&str] = &[
     "ffprobe",
     "emoji_aliases",
     "open",
+    "notifications",
     // Read by `connection::parse_file`, not here; known so they are not reported as unknown (D-01).
     "server_url",
     "user_id",
@@ -372,9 +470,109 @@ pub fn parse(src: Option<&str>, out: &mut Vec<Problem>) -> Settings {
     if let Some(value) = table.get("open") {
         settings.open = parse_open(&mut reader, value);
     }
+    if let Some(value) = table.get("notifications") {
+        settings.notifications = parse_notifications(&mut reader, value);
+    }
     // D-03: unknown keys and tables only warn. The connection keys are known (Phase 3, D-01).
     reader.warn_unknown(table, KNOWN_KEYS, "");
     settings
+}
+
+/// Read the `[notifications]` table. An invalid key is reported and keeps its default.
+fn parse_notifications(
+    reader: &mut Reader<'_>,
+    value: &Spanned<DeValue<'_>>,
+) -> NotificationSettings {
+    let mut out = NotificationSettings::default();
+    let DeValue::Table(table) = value.get_ref() else {
+        reader.error(
+            value.span().start,
+            "notifications",
+            format!("expected a table, found {}", value.get_ref().type_str()),
+        );
+        return out;
+    };
+    if let Some(v) = table.get("enabled")
+        && let Some(on) = reader.boolean(v, "notifications.enabled")
+    {
+        out.enabled = on;
+    }
+    if let Some(v) = table.get("when_focused")
+        && let Some(on) = reader.boolean(v, "notifications.when_focused")
+    {
+        out.when_focused = on;
+    }
+    if let Some(v) = table.get("body")
+        && let Some(body) = reader.one_of(
+            v,
+            "notifications.body",
+            &[
+                ("none", NotifyBody::None),
+                ("sender", NotifyBody::Sender),
+                ("full", NotifyBody::Full),
+            ],
+        )
+    {
+        out.body = body;
+    }
+    if let Some(v) = table.get("events") {
+        out.events = parse_notify_events(reader, v).unwrap_or(out.events);
+    }
+    reader.warn_unknown(
+        table,
+        &["enabled", "events", "body", "when_focused"],
+        "notifications.",
+    );
+    out
+}
+
+/// The `events` list: every entry a kind name or `all`. One bad entry rejects the whole list, so a
+/// typo never silently narrows what the user asked for.
+fn parse_notify_events(
+    reader: &mut Reader<'_>,
+    value: &Spanned<DeValue<'_>>,
+) -> Option<NotifyEvents> {
+    const KEY: &str = "notifications.events";
+    let DeValue::Array(items) = value.get_ref() else {
+        reader.error(
+            value.span().start,
+            KEY,
+            format!(
+                "expected an array of strings, found {}",
+                value.get_ref().type_str()
+            ),
+        );
+        return None;
+    };
+    let mut bits = NotifyEvents(0);
+    let mut valid = true;
+    for item in items.iter() {
+        let Some(text) = reader.string(item, KEY) else {
+            valid = false;
+            continue;
+        };
+        if text == "all" {
+            bits = NotifyEvents(bits.0 | NotifyEvents::all().0);
+        } else if let Some(kind) = NotifyKind::ALL.iter().find(|k| k.name() == text) {
+            bits = NotifyEvents(bits.0 | kind.bit());
+        } else {
+            let shown: String = text.chars().take(32).collect();
+            reader.error(
+                item.span().start,
+                KEY,
+                format!(
+                    "unknown kind \"{shown}\"; use \"all\" or any of {}",
+                    NotifyKind::ALL
+                        .iter()
+                        .map(|k| format!("\"{}\"", k.name()))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            );
+            valid = false;
+        }
+    }
+    valid.then_some(bits)
 }
 
 /// A program name or path: a string that is not empty and holds no NUL character. An invalid one
@@ -700,6 +898,84 @@ mod tests {
     }
 
     #[test]
+    fn notifications_default_to_direct_and_mention() {
+        let n = Settings::default().notifications;
+        assert!(n.enabled && !n.when_focused);
+        assert_eq!(n.body, NotifyBody::Sender);
+        assert!(n.events.contains(NotifyKind::Direct) && n.events.contains(NotifyKind::Mention));
+        assert!(!n.events.contains(NotifyKind::Channel));
+        let (settings, out) = errors_of("[notifications]\n");
+        assert!(out.is_empty());
+        assert_eq!(settings.notifications, n);
+    }
+
+    #[test]
+    fn the_documented_notification_examples_parse() {
+        let doc = include_str!("../../docs/notifications.md");
+        let mut blocks = doc
+            .split("```toml\n")
+            .skip(1)
+            .map(|rest| rest.split("```").next().unwrap_or(""));
+        let defaults = blocks.next().expect("defaults block");
+        let (settings, out) = errors_of(defaults);
+        assert!(out.is_empty());
+        assert_eq!(settings.notifications, NotificationSettings::default());
+        let example = blocks.next().expect("example block");
+        let (settings, out) = errors_of(example);
+        assert!(out.is_empty());
+        assert_eq!(settings.notifications.body, NotifyBody::Full);
+        assert!(
+            NotifyKind::ALL
+                .iter()
+                .all(|k| settings.notifications.events.contains(*k))
+        );
+    }
+
+    #[test]
+    fn notifications_all_and_full_body() {
+        let (settings, out) = errors_of(
+            "[notifications]\nenabled = false\nevents = [\"all\"]\nbody = \"full\"\nwhen_focused = true\n",
+        );
+        assert!(out.is_empty());
+        let n = settings.notifications;
+        assert!(!n.enabled && n.when_focused);
+        assert_eq!(n.body, NotifyBody::Full);
+        assert!(NotifyKind::ALL.iter().all(|k| n.events.contains(*k)));
+    }
+
+    #[test]
+    fn notifications_events_pick_kinds() {
+        let (settings, out) = errors_of("[notifications]\nevents = [\"thread\", \"channel\"]\n");
+        assert!(out.is_empty());
+        let e = settings.notifications.events;
+        assert!(e.contains(NotifyKind::Thread) && e.contains(NotifyKind::Channel));
+        assert!(!e.contains(NotifyKind::Direct));
+    }
+
+    #[test]
+    fn notifications_invalid_entries_are_reported_and_keep_defaults() {
+        let (settings, out) = errors_of("[notifications]\nevents = [\"direct\", \"everything\"]\n");
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].key.as_deref(), Some("notifications.events"));
+        assert_eq!(settings.notifications.events, NotifyEvents::default());
+        let (_, out) = errors_of("[notifications]\nbody = \"text\"\n");
+        assert_eq!(out[0].key.as_deref(), Some("notifications.body"));
+        let (_, out) = errors_of("[notifications]\nenabled = \"yes\"\n");
+        assert_eq!(out[0].key.as_deref(), Some("notifications.enabled"));
+        let (_, out) = errors_of("[notifications]\nevents = \"all\"\n");
+        assert_eq!(out[0].key.as_deref(), Some("notifications.events"));
+        let (_, out) = errors_of("notifications = 3\n");
+        assert_eq!(out[0].key.as_deref(), Some("notifications"));
+    }
+
+    #[test]
+    fn notifications_unknown_key_only_warns() {
+        let (_, out) = errors_of("[notifications]\nvolume = 3\n");
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].severity, Severity::Warning);
+    }
+
+    #[test]
     fn defaults_match_phase1() {
         let defaults = Settings::default();
         assert_eq!(defaults.keymap_preset, KeymapPreset::Vim);
@@ -708,7 +984,7 @@ mod tests {
         assert_eq!(defaults.timestamp_format.as_str(), "%H:%M");
         assert_eq!(defaults.message_layout, MessageLayout::Compact);
         assert_eq!(defaults.key_timeout_ms, 1000);
-        assert_eq!(defaults.mark_read_delay_ms, 3000);
+        assert_eq!(defaults.mark_read_delay_ms, 1500);
         assert_eq!(defaults.message_grouping_seconds, 180);
         assert_eq!(defaults.follow_on_send, FollowOnSend::Always);
         assert!(defaults.inline_images);
@@ -765,7 +1041,7 @@ mod tests {
             0
         );
         let (settings, out) = errors_of("mark_read_delay_ms = \"3s\"\n");
-        assert_eq!(settings.mark_read_delay_ms, 3000);
+        assert_eq!(settings.mark_read_delay_ms, 1500);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].key.as_deref(), Some("mark_read_delay_ms"));
     }

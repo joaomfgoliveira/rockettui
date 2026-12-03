@@ -125,6 +125,10 @@ pub fn action_from_name(name: &str) -> Option<Action> {
         "delete_back" => Action::DeleteBack,
         "insert_newline" => Action::InsertNewline,
         "delete_word_back" => Action::DeleteWordBack,
+        "delete_forward" => Action::DeleteForward,
+        "delete_word_forward" => Action::DeleteWordForward,
+        "cursor_word_left" => Action::CursorWordLeft,
+        "cursor_word_right" => Action::CursorWordRight,
         "delete_to_line_start" => Action::DeleteToLineStart,
         "cursor_left" => Action::CursorLeft,
         "cursor_right" => Action::CursorRight,
@@ -191,6 +195,10 @@ pub fn name_of(action: &Action) -> Option<&'static str> {
         Action::DeleteBack => Some("delete_back"),
         Action::InsertNewline => Some("insert_newline"),
         Action::DeleteWordBack => Some("delete_word_back"),
+        Action::DeleteForward => Some("delete_forward"),
+        Action::DeleteWordForward => Some("delete_word_forward"),
+        Action::CursorWordLeft => Some("cursor_word_left"),
+        Action::CursorWordRight => Some("cursor_word_right"),
         Action::DeleteToLineStart => Some("delete_to_line_start"),
         Action::CursorLeft => Some("cursor_left"),
         Action::CursorRight => Some("cursor_right"),
@@ -300,6 +308,8 @@ pub fn name_of(action: &Action) -> Option<&'static str> {
         | Action::RtDisconnected
         | Action::RtRejected
         | Action::RtMessage(_)
+        | Action::Focus(_)
+        | Action::NotifyFailed
         | Action::RtSubscription { .. }
         | Action::RtDeleted { .. }
         | Action::KeyTimeout

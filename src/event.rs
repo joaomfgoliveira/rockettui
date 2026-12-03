@@ -1,4 +1,4 @@
-//! The input task: the only producer of `Action::Key`, `Action::Resize` and `Action::Paste`.
+//! The input task: the only producer of `Action::Key`, `Action::Resize`, `Action::Paste` and `Action::Focus`.
 
 use crate::action::Action;
 use crossterm::event::{Event, EventStream, KeyEventKind};
@@ -16,6 +16,8 @@ pub fn spawn_input_task(tx: Sender<Action>) -> JoinHandle<()> {
                 Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => Action::Key(k),
                 Ok(Event::Resize(w, h)) => Action::Resize(w, h),
                 Ok(Event::Paste(s)) => Action::Paste(s),
+                Ok(Event::FocusGained) => Action::Focus(true),
+                Ok(Event::FocusLost) => Action::Focus(false),
                 Ok(_) => continue,
                 Err(_) => break,
             };

@@ -197,18 +197,25 @@ pub fn default_bindings() -> Vec<(Mode, &'static str, Action)> {
         (Mode::Normal, "n", Action::SearchNext),
         (Mode::Normal, "N", Action::SearchPrev),
         // Insert rows stay single-key so typing never waits for the sequence timeout. Shift-Enter
-        // is indistinguishable from Enter in legacy terminals, so a newline is Alt-Enter or Ctrl-j.
+        // needs a terminal with the kitty keyboard protocol (enabled at startup when supported);
+        // Alt-Enter and Ctrl-j stay as the fallback for legacy terminals.
         (Mode::Insert, "<Esc>", Action::Cancel),
         (Mode::Insert, "<C-c>", Action::Cancel),
         // Enter sends the draft to the open room; Alt-Enter and Ctrl-j insert a newline instead
         // (InsertNewline, rebindable in keymap.toml, D-09).
         (Mode::Insert, "<CR>", Action::SubmitInput),
+        (Mode::Insert, "<S-CR>", Action::InsertNewline),
         (Mode::Insert, "<A-CR>", Action::InsertNewline),
         (Mode::Insert, "<C-j>", Action::InsertNewline),
         (Mode::Insert, "<C-b>", Action::ToggleReplyToChannel),
         (Mode::Insert, "<C-q>", Action::CancelQuote),
         (Mode::Insert, "<BS>", Action::DeleteBack),
+        (Mode::Insert, "<Del>", Action::DeleteForward),
+        (Mode::Insert, "<C-BS>", Action::DeleteWordBack),
+        (Mode::Insert, "<C-Del>", Action::DeleteWordForward),
         (Mode::Insert, "<C-w>", Action::DeleteWordBack),
+        (Mode::Insert, "<C-Left>", Action::CursorWordLeft),
+        (Mode::Insert, "<C-Right>", Action::CursorWordRight),
         (Mode::Insert, "<C-u>", Action::DeleteToLineStart),
         (Mode::Insert, "<Left>", Action::CursorLeft),
         (Mode::Insert, "<Right>", Action::CursorRight),
@@ -319,7 +326,7 @@ mod tests {
             Lookup::Exact(Action::EditMessage)
         ));
         // The newline keys of the Insert mode stay as documented (D-09).
-        for notation in ["<A-CR>", "<C-j>"] {
+        for notation in ["<S-CR>", "<A-CR>", "<C-j>"] {
             let chords = parse_keys(notation).unwrap();
             assert!(matches!(
                 keymap.lookup(Mode::Insert, &chords),

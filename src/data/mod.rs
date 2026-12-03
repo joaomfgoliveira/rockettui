@@ -170,6 +170,34 @@ pub struct Room {
     pub threads: ThreadUnread,
     /// The topic, description and announcement, for the room info banner.
     pub info: RoomInfo,
+    /// The server's notification preferences for this room, for the desktop notifications.
+    pub notify: NotifyPrefs,
+}
+
+/// How much of a room the server wants to notify about, from the subscription's desktop level.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NotifyLevel {
+    /// Every message (also the account default and any value this client does not know, so an
+    /// unrecognised level can only make the app louder, never silent).
+    #[default]
+    All,
+    Mentions,
+    Nothing,
+}
+
+/// The per-room notification preferences the server keeps on the subscription.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NotifyPrefs {
+    /// The room is muted for this user (`disableNotifications`).
+    pub muted: bool,
+    pub level: NotifyLevel,
+}
+
+impl NotifyPrefs {
+    /// Whether the server lets an ordinary message of this room (not a mention, not a DM) notify.
+    pub fn allows_ordinary(self) -> bool {
+        !self.muted && self.level == NotifyLevel::All
+    }
 }
 
 /// The texts a room carries for its readers. An empty string means the room has none. Untrusted

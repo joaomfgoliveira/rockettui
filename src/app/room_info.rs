@@ -82,6 +82,7 @@ mod tests {
             last_activity: 0,
             threads: Default::default(),
             info,
+            notify: Default::default(),
         }
     }
 

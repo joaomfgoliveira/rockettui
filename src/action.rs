@@ -37,6 +37,10 @@ pub enum Action {
     DeleteBack,
     InsertNewline,
     DeleteWordBack,
+    DeleteForward,
+    DeleteWordForward,
+    CursorWordLeft,
+    CursorWordRight,
     DeleteToLineStart,
     CursorLeft,
     CursorRight,
@@ -422,6 +426,10 @@ pub enum Action {
     /// A new message arrived on the realtime stream, already mapped (sanitizing and the
     /// encrypted-message rule included). Its `Debug` never prints the body.
     RtMessage(Message),
+    /// The terminal gained (`true`) or lost focus.
+    Focus(bool),
+    /// A desktop notification could not be shown.
+    NotifyFailed,
     /// The server reported a change to the user's subscription to `room`: what it now says about unread (alert, counts, mentions).
     RtSubscription {
         room: RoomId,
@@ -485,6 +493,10 @@ impl std::fmt::Debug for Action {
             Action::DeleteBack => write!(f, "DeleteBack"),
             Action::InsertNewline => write!(f, "InsertNewline"),
             Action::DeleteWordBack => write!(f, "DeleteWordBack"),
+            Action::DeleteForward => write!(f, "DeleteForward"),
+            Action::DeleteWordForward => write!(f, "DeleteWordForward"),
+            Action::CursorWordLeft => write!(f, "CursorWordLeft"),
+            Action::CursorWordRight => write!(f, "CursorWordRight"),
             Action::DeleteToLineStart => write!(f, "DeleteToLineStart"),
             Action::CursorLeft => write!(f, "CursorLeft"),
             Action::CursorRight => write!(f, "CursorRight"),
@@ -725,6 +737,8 @@ impl std::fmt::Debug for Action {
             Action::RtDisconnected => write!(f, "RtDisconnected"),
             Action::RtRejected => write!(f, "RtRejected"),
             Action::RtMessage(message) => write!(f, "RtMessage({message:?})"),
+            Action::Focus(on) => write!(f, "Focus({on})"),
+            Action::NotifyFailed => write!(f, "NotifyFailed"),
             Action::RtSubscription { room, update } => {
                 write!(f, "RtSubscription({room:?}, {update:?})")
             }

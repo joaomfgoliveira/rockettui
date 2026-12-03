@@ -6,8 +6,9 @@
 use crate::api::wire::{ApiDate, WireMsg, WirePrefs, WireRoom, WireSub};
 use crate::api::{HistoryPage, SearchHits, THREAD_ROW_TEXT_CHARS, ThreadRow};
 use crate::data::{
-    Attachment, AttachmentKind, CustomEmoji, Folder, FolderId, Message, MessageKind, Quote,
-    Reaction, Refs, Room, RoomId, RoomInfo, RoomKind, SendState, ThreadUnread, Unread,
+    Attachment, AttachmentKind, CustomEmoji, Folder, FolderId, Message, MessageKind, NotifyLevel,
+    NotifyPrefs, Quote, Reaction, Refs, Room, RoomId, RoomInfo, RoomKind, SendState, ThreadUnread,
+    Unread,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -62,6 +63,19 @@ pub fn info_of(record: &WireRoom) -> RoomInfo {
     }
 }
 
+/// The server's notification preferences of a subscription. A level this client does not know is
+/// read as `all`.
+fn notify_of(sub: &WireSub) -> NotifyPrefs {
+    NotifyPrefs {
+        muted: sub.disable_notifications,
+        level: match sub.desktop_notifications.as_deref() {
+            Some("mentions") => NotifyLevel::Mentions,
+            Some("nothing") => NotifyLevel::Nothing,
+            _ => NotifyLevel::All,
+        },
+    }
+}
+
 /// The joined, open rooms, newest activity first, then name, then room id so ties are stable
 /// across reloads. A subscription without a `rooms.get` record is skipped: its encrypted flag is
 /// unknown, so it must not be listed (it could later request history).
@@ -104,6 +118,7 @@ pub fn rooms(subs: &[WireSub], records: &[WireRoom]) -> Vec<Room> {
                 group: sub.tunread_group.iter().cloned().collect(),
             },
             info: info_of(record),
+            notify: notify_of(sub),
         });
     }
     out.sort_by(|a, b| {
@@ -708,6 +723,30 @@ mod tests {
 
     fn record(json: &str) -> WireRoom {
         serde_json::from_str(json).expect("room json")
+    }
+
+    #[test]
+    fn notify_of_reads_mute_and_level() {
+        let base = r#""rid":"r","t":"c","name":"n""#;
+        let none = notify_of(&sub(&format!("{{{base}}}")));
+        assert_eq!(none, NotifyPrefs::default());
+        assert!(none.allows_ordinary());
+        let muted = notify_of(&sub(&format!("{{{base},\"disableNotifications\":true}}")));
+        assert!(muted.muted && !muted.allows_ordinary());
+        let mentions = notify_of(&sub(&format!(
+            "{{{base},\"desktopNotifications\":\"mentions\"}}"
+        )));
+        assert_eq!(mentions.level, NotifyLevel::Mentions);
+        assert!(!mentions.allows_ordinary());
+        let nothing = notify_of(&sub(&format!(
+            "{{{base},\"desktopNotifications\":\"nothing\"}}"
+        )));
+        assert_eq!(nothing.level, NotifyLevel::Nothing);
+        // A level this client does not know is read as all: louder, never silent.
+        let odd = notify_of(&sub(&format!(
+            "{{{base},\"desktopNotifications\":\"loud\"}}"
+        )));
+        assert_eq!(odd.level, NotifyLevel::All);
     }
 
     #[test]

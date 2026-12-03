@@ -19,6 +19,7 @@ pub mod jump;
 pub mod links;
 pub mod mention;
 pub mod messages;
+pub mod notify;
 pub mod open;
 pub mod quote;
 pub mod react;
@@ -220,6 +221,13 @@ pub struct App {
     pub own_user_id: Option<String>,
     /// True from a follow or unfollow request until its answer, so a second press waits.
     pub follow_pending: bool,
+    /// Whether the terminal has focus. False until the terminal says so, so a terminal that cannot
+    /// report focus never silences a notification (`app::notify`).
+    pub focused: bool,
+    /// When each room last raised a desktop notification, for the per-room throttle.
+    pub notified_at: HashMap<RoomId, std::time::Instant>,
+    /// True once a delivery failure was reported in the status line: later ones stay silent.
+    pub notify_failed: bool,
     /// The wait before the open room is marked read (`app::read`).
     pub read: read::ReadState,
     pub status_msg: Option<StatusMsg>,
@@ -367,6 +375,9 @@ impl App {
             own_username: None,
             own_user_id: None,
             follow_pending: false,
+            focused: false,
+            notified_at: HashMap::new(),
+            notify_failed: false,
             status_msg: None,
             editing: None,
             confirm: None,

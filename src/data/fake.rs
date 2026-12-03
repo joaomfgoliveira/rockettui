@@ -74,6 +74,7 @@ fn rooms() -> Vec<Room> {
             last_activity: FAKE_EPOCH + offset,
             threads: Default::default(),
             info: Default::default(),
+            notify: Default::default(),
         })
         .collect()
 }
