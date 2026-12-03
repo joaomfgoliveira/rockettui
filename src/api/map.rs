@@ -7,7 +7,7 @@ use crate::api::wire::{ApiDate, WireMsg, WirePrefs, WireRoom, WireSub};
 use crate::api::{HistoryPage, SearchHits, THREAD_ROW_TEXT_CHARS, ThreadRow};
 use crate::data::{
     Attachment, AttachmentKind, CustomEmoji, Folder, FolderId, Message, MessageKind, Quote,
-    Reaction, Refs, Room, RoomId, RoomKind, SendState, ThreadUnread, Unread,
+    Reaction, Refs, Room, RoomId, RoomInfo, RoomKind, SendState, ThreadUnread, Unread,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -52,6 +52,16 @@ fn is_listed(sub: &WireSub) -> bool {
     sub.open && sub.status.is_none() && sub.t != "l"
 }
 
+/// The room info texts of a `rooms.get` record: a missing field is an empty string.
+pub fn info_of(record: &WireRoom) -> RoomInfo {
+    let text = |field: &Option<String>| field.as_deref().unwrap_or("").trim().to_string();
+    RoomInfo {
+        topic: text(&record.topic),
+        description: text(&record.description),
+        announcement: text(&record.announcement),
+    }
+}
+
 /// The joined, open rooms, newest activity first, then name, then room id so ties are stable
 /// across reloads. A subscription without a `rooms.get` record is skipped: its encrypted flag is
 /// unknown, so it must not be listed (it could later request history).
@@ -93,6 +103,7 @@ pub fn rooms(subs: &[WireSub], records: &[WireRoom]) -> Vec<Room> {
                 user: sub.tunread_user.iter().cloned().collect(),
                 group: sub.tunread_group.iter().cloned().collect(),
             },
+            info: info_of(record),
         });
     }
     out.sort_by(|a, b| {
@@ -697,6 +708,51 @@ mod tests {
 
     fn record(json: &str) -> WireRoom {
         serde_json::from_str(json).expect("room json")
+    }
+
+    #[test]
+    fn info_of_reads_all_three_texts() {
+        let info = info_of(&record(
+            r#"{"_id":"r","topic":" the topic ","description":"the description","announcement":"the news"}"#,
+        ));
+        assert_eq!(info.topic, "the topic");
+        assert_eq!(info.description, "the description");
+        assert_eq!(info.announcement, "the news");
+        assert!(!info.is_empty());
+    }
+
+    #[test]
+    fn info_of_missing_and_empty_fields_are_empty() {
+        let info = info_of(&record(
+            r#"{"_id":"r","topic":"only a topic","announcement":""}"#,
+        ));
+        assert_eq!(info.topic, "only a topic");
+        assert_eq!(info.description, "");
+        assert_eq!(info.announcement, "");
+        assert!(info_of(&record(r#"{"_id":"r"}"#)).is_empty());
+        assert!(info_of(&record(r#"{"_id":"r","topic":"  "}"#)).is_empty());
+    }
+
+    #[test]
+    fn rooms_carry_their_info() {
+        let subs = vec![sub(
+            r#"{"_id":"s1","rid":"r1","t":"c","name":"general","open":true}"#,
+        )];
+        let records = vec![record(r#"{"_id":"r1","t":"c","topic":"hello"}"#)];
+        let mapped = rooms(&subs, &records);
+        assert_eq!(mapped[0].info.topic, "hello");
+    }
+
+    #[test]
+    fn room_info_debug_prints_lengths_only() {
+        let info = RoomInfo {
+            topic: "SENTINEL-TOPIC".to_string(),
+            description: "SENTINEL-DESC".to_string(),
+            announcement: "SENTINEL-NEWS".to_string(),
+        };
+        let shown = format!("{info:?}");
+        assert!(!shown.contains("SENTINEL"), "{shown}");
+        assert!(shown.contains("topic_len"));
     }
 
     #[test]

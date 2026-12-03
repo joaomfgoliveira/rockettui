@@ -1026,6 +1026,15 @@ impl Client {
         Ok(members)
     }
 
+    /// The topic, description and announcement of `room` with `GET rooms.info`. Sends the room id
+    /// only. Any error means the info is not known and the caller keeps what it has.
+    pub async fn room_info(&self, room: &RoomId) -> Result<crate::data::RoomInfo, ApiError> {
+        let resp: wire::RoomInfoResp = self
+            .get_json("rooms.info", &[("roomId", room.0.clone())])
+            .await?;
+        Ok(map::info_of(&resp.room))
+    }
+
     /// The server's custom emojis with `GET emoji-custom.list`: one request for the whole list. Any
     /// error means the list is not known, and the caller carries on without custom emojis.
     pub async fn custom_emojis(&self) -> Result<Vec<crate::data::CustomEmoji>, ApiError> {
@@ -1661,6 +1670,69 @@ mod tests {
             .expect(1)
             .mount(server)
             .await;
+    }
+
+    /// A `rooms.info` answer written by hand in the shape of a `rooms.get` entry; replace it with
+    /// the capture of `dev/probe_room_info.py` once that has run (tasks.md 1.1).
+    const ROOM_INFO: &str = r#"{"room":{"_id":"r1","t":"c","name":"general","topic":"the topic","description":"the description","announcement":"the news"},"success":true}"#;
+
+    #[tokio::test]
+    async fn room_info_asks_for_the_room_with_the_users_token() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/rooms.info"))
+            .and(query_param("roomId", "r1"))
+            .and(header("X-User-Id", USER))
+            .and(header("X-Auth-Token", TOKEN))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_raw(ROOM_INFO.to_string(), "application/json"),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let info = client_for(&server)
+            .room_info(&RoomId("r1".to_string()))
+            .await
+            .expect("info");
+        assert_eq!(info.topic, "the topic");
+        assert_eq!(info.description, "the description");
+        assert_eq!(info.announcement, "the news");
+    }
+
+    #[tokio::test]
+    async fn room_info_with_no_texts_is_empty() {
+        let server = MockServer::start().await;
+        mount_ok(
+            &server,
+            "rooms.info",
+            r#"{"room":{"_id":"r1"},"success":true}"#,
+        )
+        .await;
+        let info = client_for(&server)
+            .room_info(&RoomId("r1".to_string()))
+            .await
+            .expect("info");
+        assert!(info.is_empty());
+    }
+
+    #[tokio::test]
+    async fn room_info_errors_leave_it_unknown() {
+        let server = MockServer::start().await;
+        mount_status(&server, "rooms.info", 500).await;
+        assert!(
+            client_for(&server)
+                .room_info(&RoomId("r1".to_string()))
+                .await
+                .is_err()
+        );
+        let server = MockServer::start().await;
+        mount_ok(&server, "rooms.info", "not json").await;
+        assert!(
+            client_for(&server)
+                .room_info(&RoomId("r1".to_string()))
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]

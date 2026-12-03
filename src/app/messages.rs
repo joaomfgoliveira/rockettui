@@ -17,10 +17,14 @@ pub struct MsgView {
     pub top_row: usize,
 }
 
-/// Inner (width, height) of the messages pane for the app's current size, borders removed.
+/// Inner (width, height) of the messages pane for the app's current size, borders removed and the
+/// rows of the room info banner, when it is shown, taken off the top: what is left is the history.
 pub fn viewport(app: &App) -> (u16, u16) {
     let pane = app.areas().messages;
-    (pane.width.saturating_sub(2), pane.height.saturating_sub(2))
+    let (width, height) = (pane.width.saturating_sub(2), pane.height.saturating_sub(2));
+    let banner = crate::ui::room_info::banner(app, width, height).len();
+    let banner = u16::try_from(banner).unwrap_or(u16::MAX);
+    (width, height.saturating_sub(banner))
 }
 
 /// First row of every message of `room` at the current width, with the total row count as the

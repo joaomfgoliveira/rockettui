@@ -181,6 +181,9 @@ pub fn default_bindings() -> Vec<(Mode, &'static str, Action)> {
         // pane and starts typing. `<C-q>` (`cancel_quote`) in Insert mode drops the quote and
         // keeps the text.
         (Mode::Normal, "gq", Action::QuoteMessage),
+        // `gi` (`toggle_room_info`) shows or hides the room info banner (topic, announcement,
+        // description) at the top of the message pane. Another continuation of the `g` prefix.
+        (Mode::Normal, "gi", Action::ToggleRoomInfo),
         // `+` (`react_message`) opens the reaction picker for the message under the cursor.
         (Mode::Normal, "+", Action::ReactMessage),
         // `<C-k>` (`switch_room`) opens the room switcher from any pane.

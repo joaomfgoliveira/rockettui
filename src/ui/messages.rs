@@ -4,7 +4,7 @@
 use crate::app::history::HistoryState;
 use crate::app::{App, Focus, messages};
 use crate::ui::sanitize::sanitize_line;
-use crate::ui::{pane_block, wrap};
+use crate::ui::{pane_block, room_info, wrap};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
@@ -50,6 +50,26 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     }
     let inner = block.inner(area);
     frame.render_widget(block, area);
+
+    // The room info banner takes the top rows of the inner area; what is below is the history, the
+    // same rows `app::messages::viewport` leaves it.
+    let banner = room_info::banner(app, inner.width, inner.height);
+    let banner_rows = u16::try_from(banner.len())
+        .unwrap_or(u16::MAX)
+        .min(inner.height);
+    let (banner_area, inner) = {
+        let top = Rect::new(inner.x, inner.y, inner.width, banner_rows);
+        let rest = Rect::new(
+            inner.x,
+            inner.y + banner_rows,
+            inner.width,
+            inner.height - banner_rows,
+        );
+        (top, rest)
+    };
+    if banner_rows > 0 {
+        frame.render_widget(Paragraph::new(banner), banner_area);
+    }
 
     let notice = app.theme.messages_notice;
     let Some(room) = app.current_room.as_ref() else {
@@ -1990,5 +2010,131 @@ mod tests {
         let lines = pane_lines(&render_pane(&app));
         assert_eq!(count_in(&lines, "alice"), 1, "{lines:#?}");
         assert_eq!(count_in(&lines, "text 6"), 1, "{lines:#?}");
+    }
+    // -- the room info banner -----------------------------------------------------------------
+
+    fn with_banner(layout: wrap::MessageLayout, topic: &str, announcement: &str) -> App {
+        let mut app = open_general_80x25();
+        app.message_layout = layout;
+        let room = app
+            .rooms
+            .iter_mut()
+            .find(|r| r.id == general())
+            .expect("general");
+        room.info = crate::data::RoomInfo {
+            topic: topic.to_string(),
+            announcement: announcement.to_string(),
+            description: String::new(),
+        };
+        app.room_info_shown = true;
+        app
+    }
+
+    #[test]
+    fn banner_compact_52x20() {
+        let app = with_banner(
+            wrap::MessageLayout::Compact,
+            "Sprint 42, ship by Friday",
+            "Deploy freeze Thursday 14h",
+        );
+        let terminal = render_pane(&app);
+        let rows: Vec<String> = (1..=3).map(|y| row_text(&terminal, y)).collect();
+        assert!(
+            rows[0].contains("Topic: Sprint 42, ship by Friday"),
+            "{rows:?}"
+        );
+        assert!(
+            rows[1].contains("Announcement: Deploy freeze Thursday 14h"),
+            "{rows:?}"
+        );
+        assert!(rows[2].contains('\u{2500}'), "{rows:?}");
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn banner_two_line_52x20() {
+        let app = with_banner(
+            wrap::MessageLayout::TwoLine,
+            "Sprint 42, ship by Friday",
+            "Deploy freeze Thursday 14h",
+        );
+        let terminal = render_pane(&app);
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn banner_keeps_the_newest_message_on_the_last_row() {
+        // With the banner on, the history is the rows below it: the newest message still ends on
+        // the last inner row, as it does without a banner.
+        let off = open_general_80x25();
+        let newest_off: String = row_text(&render_pane(&off), 18)
+            .chars()
+            .skip(1)
+            .take(50)
+            .collect();
+        let on = with_banner(wrap::MessageLayout::Compact, "topic", "");
+        let newest_on: String = row_text(&render_pane(&on), 18)
+            .chars()
+            .skip(1)
+            .take(50)
+            .collect();
+        assert_eq!(newest_on, newest_off);
+    }
+
+    #[test]
+    fn banner_off_or_without_info_changes_nothing() {
+        let plain = open_general_80x25();
+        let want = all_text(&render_pane(&plain));
+        // Flag on, room without info.
+        let mut on = open_general_80x25();
+        on.room_info_shown = true;
+        assert_eq!(all_text(&render_pane(&on)), want);
+        // Flag off, room with info.
+        let mut off = with_banner(wrap::MessageLayout::Compact, "topic", "news");
+        off.room_info_shown = false;
+        assert_eq!(all_text(&render_pane(&off)), want);
+    }
+
+    #[test]
+    fn banner_shrinks_on_a_short_pane_and_keeps_the_history() {
+        let long = "word ".repeat(80);
+        let mut app = with_banner(wrap::MessageLayout::Compact, &long, "");
+        app.size = Size::new(80, 12);
+        let (_, inner_h) = (0, app.areas().messages.height.saturating_sub(2));
+        let banner = room_info::banner(&app, 50, inner_h);
+        assert!(banner.len() <= usize::from(inner_h.saturating_sub(room_info::MIN_HISTORY_ROWS)));
+        let (_, history) = messages::viewport(&app);
+        assert!(
+            history >= room_info::MIN_HISTORY_ROWS.min(inner_h),
+            "{history}"
+        );
+        // A pane with no room to spare draws no banner at all.
+        app.size = Size::new(80, 8);
+        let inner_h = app.areas().messages.height.saturating_sub(2);
+        assert!(room_info::banner(&app, 50, inner_h).is_empty());
+        let terminal = render_pane(&app);
+        assert!(!all_text(&terminal).contains("Topic:"));
+    }
+
+    #[test]
+    fn toggling_the_banner_keeps_the_selected_message_visible() {
+        let mut app = open_general_80x25();
+        // Select the oldest message, far from the newest one.
+        press(&mut app, "gg");
+        let before = view(&app, &general()).cursor;
+        press(&mut app, "gi");
+        let room = app.rooms.iter_mut().find(|r| r.id == general()).unwrap();
+        room.info.topic = "a topic".to_string();
+        let shown = view(&app, &general());
+        assert_eq!(shown.cursor, before, "the same message stays selected");
+        let rows = row_starts(&app, &general());
+        let (_, h) = messages::viewport(&app);
+        assert!(
+            rows[shown.cursor] >= shown.top_row
+                && rows[shown.cursor] < shown.top_row + usize::from(h),
+            "the selected message is inside the history window"
+        );
+        press(&mut app, "gi");
+        assert_eq!(view(&app, &general()).cursor, before);
     }
 }
