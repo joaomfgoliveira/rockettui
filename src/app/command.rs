@@ -203,6 +203,7 @@ mod tests {
             last_seen: None,
             last_activity: 0,
             threads: Default::default(),
+            info: Default::default(),
         }
     }
 

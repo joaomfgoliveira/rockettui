@@ -731,6 +731,7 @@ mod tests {
             last_seen: None,
             last_activity: activity,
             threads: Default::default(),
+            info: Default::default(),
         }
     }
 

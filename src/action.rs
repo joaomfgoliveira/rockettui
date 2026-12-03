@@ -123,6 +123,9 @@ pub enum Action {
     QuoteMessage,
     /// Insert mode (`<C-q>`): drop the quote of the draft being written, keeping its text.
     CancelQuote,
+    /// Normal mode (`gi`): show or hide the room info banner (topic, description, announcement)
+    /// at the top of the message pane.
+    ToggleRoomInfo,
     /// Insert mode (`<C-b>`), reply to a thread: toggle whether it is also shown in the channel.
     ToggleReplyToChannel,
     /// Normal mode, messages or thread pane focused (`gf`): follow the thread of the message under
@@ -323,6 +326,11 @@ pub enum Action {
     CustomEmojisLoaded(Vec<crate::data::CustomEmoji>),
     /// The custom emojis could not be fetched; the picker goes on without them.
     CustomEmojisFailed,
+    /// The room's topic, description and announcement arrived (`Effect::LoadRoomInfo`).
+    RoomInfoLoaded {
+        room: RoomId,
+        info: crate::data::RoomInfo,
+    },
     /// The server's own address arrived (`Effect::LoadSiteUrl`).
     SiteUrlLoaded(String),
     /// The server's own address could not be had; quoting says so and asks again next time.
@@ -528,6 +536,7 @@ impl std::fmt::Debug for Action {
             Action::ReplyInThread => write!(f, "ReplyInThread"),
             Action::QuoteMessage => write!(f, "QuoteMessage"),
             Action::CancelQuote => write!(f, "CancelQuote"),
+            Action::ToggleRoomInfo => write!(f, "ToggleRoomInfo"),
             Action::ToggleReplyToChannel => write!(f, "ToggleReplyToChannel"),
             Action::CloseThread => write!(f, "CloseThread"),
             Action::ShowHelp => write!(f, "ShowHelp"),
@@ -656,6 +665,9 @@ impl std::fmt::Debug for Action {
             Action::MembersFailed { room } => write!(f, "MembersFailed({room:?})"),
             Action::CustomEmojisLoaded(list) => write!(f, "CustomEmojisLoaded(<{}>)", list.len()),
             Action::CustomEmojisFailed => write!(f, "CustomEmojisFailed"),
+            Action::RoomInfoLoaded { room, info } => {
+                write!(f, "RoomInfoLoaded({room:?}, {info:?})")
+            }
             Action::SiteUrlLoaded(url) => write!(f, "SiteUrlLoaded(<{}> bytes)", url.len()),
             Action::SiteUrlFailed => write!(f, "SiteUrlFailed"),
             Action::RecentsLoaded(recents) => write!(f, "RecentsLoaded({recents:?})"),

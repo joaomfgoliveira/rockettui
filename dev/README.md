@@ -274,6 +274,32 @@ permalink starts with the server's own `Site_Url`, which can differ from the add
 connects to. The client sends that prefix, never shows it, and reads the quote back from the
 attachment.
 
+## Probe room info (change `room-info`)
+
+`dev/probe_room_info.py` measures what `rooms.info` and `rooms.get` return for a topic, a
+description and an announcement. It reads the PAT and the admin password from the state directory
+in-process, refuses a server that is not on loopback, creates one `rt-probe-info*` room and deletes
+it at the end. Every line holds a probe id, an endpoint, a status, key names and per-field
+`absent` / `empty` / `text` flags, never a topic, a description or an announcement.
+
+```sh
+python3 -I dev/probe_room_info.py                              # 8.9.1
+RT_PROJECT=rockettui-dev9 python3 -I dev/probe_room_info.py    # 9.0.0
+```
+
+| Probe | What it asks |
+|---|---|
+| R1 | the admin sets a topic, a description and an announcement on the throwaway room |
+| R2 | `GET rooms.info` as the app user (no admin rights): response and room key names, and each field's flag |
+| R3 | `GET rooms.get` as the app user: the same flags on the probe room's record |
+| R4 | the topic cleared with an empty string: does `rooms.info` keep the key as `""` or drop it? |
+| R5 | `rooms.info` of a direct message, when the dev user has one |
+| R6 | `rooms.info` of a room id that does not exist: status only |
+
+What the client relies on: `rooms.get` entries and `rooms.info` carry `topic`, `description` and
+`announcement` as strings, a missing or empty one meaning the room has none. The banner turns the
+three into one `RoomInfo`, trims it, and refreshes it with `rooms.info` when it is turned on.
+
 ## Second stack: Rocket.Chat 9.0.0
 
 A fully independent stack (own project, state directory and volume) for the compatibility pass:

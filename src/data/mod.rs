@@ -168,6 +168,35 @@ pub struct Room {
     pub last_activity: i64,
     /// Which threads of the room have replies the user has not read, as the server says.
     pub threads: ThreadUnread,
+    /// The topic, description and announcement, for the room info banner.
+    pub info: RoomInfo,
+}
+
+/// The texts a room carries for its readers. An empty string means the room has none. Untrusted
+/// text: sanitize before drawing, never log.
+#[derive(Clone, PartialEq, Default)]
+pub struct RoomInfo {
+    pub topic: String,
+    pub description: String,
+    pub announcement: String,
+}
+
+impl RoomInfo {
+    /// True when the room has none of the three texts.
+    pub fn is_empty(&self) -> bool {
+        self.topic.is_empty() && self.description.is_empty() && self.announcement.is_empty()
+    }
+}
+
+/// Redacting `Debug`: lengths only. No topic, description or announcement is printed.
+impl std::fmt::Debug for RoomInfo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RoomInfo")
+            .field("topic_len", &self.topic.len())
+            .field("description_len", &self.description.len())
+            .field("announcement_len", &self.announcement.len())
+            .finish()
+    }
 }
 
 impl Room {

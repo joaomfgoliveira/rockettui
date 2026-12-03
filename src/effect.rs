@@ -315,6 +315,10 @@ pub enum Effect {
         kind: RoomKind,
         private: bool,
     },
+    /// Fetch the topic, description and announcement of `room` with `GET rooms.info`, for the room
+    /// info banner. Answers `Action::RoomInfoLoaded`; a failure answers nothing and the banner keeps
+    /// what it has. Sends the room id only.
+    LoadRoomInfo { room: RoomId },
     /// Fetch the server's custom emojis with `GET emoji-custom.list`. Answers
     /// `Action::CustomEmojisLoaded` or `Action::CustomEmojisFailed`.
     LoadCustomEmojis,
@@ -484,7 +488,10 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
                     video,
                     error: crate::video::VideoError::CannotShow,
                 },
-                Effect::LoadRecents | Effect::SaveRecents(_) | Effect::StartVideo(_) => {
+                Effect::LoadRoomInfo { .. }
+                | Effect::LoadRecents
+                | Effect::SaveRecents(_)
+                | Effect::StartVideo(_) => {
                     return Vec::new();
                 }
                 Effect::LoadAttachmentView(image) => Action::AttachmentViewFailed(image),
@@ -731,6 +738,10 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
         } => match client.room_members(&room, kind, private).await {
             Ok(members) => vec![Action::MembersLoaded { room, members }],
             Err(_) => vec![Action::MembersFailed { room }],
+        },
+        Effect::LoadRoomInfo { room } => match client.room_info(&room).await {
+            Ok(info) => vec![Action::RoomInfoLoaded { room, info }],
+            Err(_) => Vec::new(),
         },
         Effect::LoadCustomEmojis => match client.custom_emojis().await {
             Ok(list) => vec![Action::CustomEmojisLoaded(list)],
@@ -1851,6 +1862,41 @@ mod tests {
                 error: ApiError::Client
             }]
         );
+    }
+
+    #[tokio::test]
+    async fn room_info_effect_answers_with_the_info_and_is_silent_on_failure() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/rooms.info"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(
+                r#"{"room":{"_id":"r1","topic":"t"},"success":true}"#,
+                "application/json",
+            ))
+            .mount(&server)
+            .await;
+        let effect = || Effect::LoadRoomInfo {
+            room: RoomId("r1".to_string()),
+        };
+        assert_eq!(
+            run(Ok(client_for(&server)), effect()).await,
+            [Action::RoomInfoLoaded {
+                room: RoomId("r1".to_string()),
+                info: crate::data::RoomInfo {
+                    topic: "t".to_string(),
+                    ..Default::default()
+                },
+            }]
+        );
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/rooms.info"))
+            .respond_with(ResponseTemplate::new(503).set_body_raw("{}", "application/json"))
+            .mount(&server)
+            .await;
+        assert_eq!(run(Ok(client_for(&server)), effect()).await, []);
+        assert_eq!(run(Err(ApiError::Client), effect()).await, []);
     }
 
     #[tokio::test]

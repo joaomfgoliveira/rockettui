@@ -615,6 +615,11 @@ fn sentinel_sweep() {
             last_seen: None,
             last_activity: 0,
             threads: Default::default(),
+            info: crate::data::RoomInfo {
+                topic: BODY.to_string(),
+                description: BODY.to_string(),
+                announcement: BODY.to_string(),
+            },
         }]),
         Action::FoldersLoaded(vec![Folder {
             id: FolderId("f".to_string()),
@@ -710,6 +715,7 @@ fn hostile_server_text() {
                 last_seen: None,
                 last_activity: 1,
                 threads: Default::default(),
+                info: Default::default(),
             }]),
         );
         update(

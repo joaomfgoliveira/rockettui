@@ -8,7 +8,8 @@ use crate::app::input_buf::InputBuffer;
 use crate::app::{
     App, ConnState, Focus, LOCAL_AUTHOR, MAX_CMDLINE, Mode, attachments, channels, command, edit,
     emoji, follow, help, history, image_view, jump, links, mention, open, quote, react, reactions,
-    read, realtime, results, search, send, sidebar, switcher, thread, thread_list, video,
+    read, realtime, results, room_info, search, send, sidebar, switcher, thread, thread_list,
+    video,
 };
 use crate::input::key::normalize;
 use crate::input::matcher::{MAX_COUNT, Outcome};
@@ -464,6 +465,8 @@ fn reduce(app: &mut App, action: Action) {
             result,
         } => thread_list::on_parent(app, &room, &parent_id, result),
         Action::ReplyInThread => thread::start_reply(app),
+        Action::ToggleRoomInfo => room_info::toggle(app),
+        Action::RoomInfoLoaded { room, info } => room_info::on_loaded(app, &room, info),
         Action::QuoteMessage => quote::start(app),
         Action::CancelQuote => quote::cancel(app),
         Action::ToggleReplyToChannel => thread::toggle_also_in_channel(app),

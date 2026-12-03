@@ -26,6 +26,7 @@ pub mod reactions;
 pub mod read;
 pub mod realtime;
 pub mod results;
+pub mod room_info;
 pub mod search;
 pub mod send;
 pub mod sidebar;
@@ -251,6 +252,9 @@ pub struct App {
     /// The server's own address (`Site_Url`), the start of every quote link; asked for the first
     /// time the user quotes. See `app::quote`.
     pub site_url: quote::SiteUrl,
+    /// Whether the room info banner is on (`toggle_room_info`, `gi`). One flag for every room, off
+    /// at startup, never saved. See `app::room_info`.
+    pub room_info_shown: bool,
     /// Whether the terminal can show images (decided once at startup).
     pub graphics: emoji::Graphics,
     /// Milliseconds since the program started, set by the run loop before each draw: it picks the
@@ -374,6 +378,7 @@ impl App {
             link_picker: None,
             custom_emojis: emoji::CustomEmojis::default(),
             site_url: quote::SiteUrl::default(),
+            room_info_shown: false,
             graphics: emoji::Graphics::default(),
             images: emoji::Images::default(),
             attachment_images: attachments::AttachmentImages::default(),
@@ -706,6 +711,7 @@ impl App {
             self.recent_rooms.insert(0, id.clone());
             self.current_room = Some(id);
             read::on_open(self);
+            room_info::on_open(self);
             emoji::ensure_loaded(self);
             self.settle_input();
         }

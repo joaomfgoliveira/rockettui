@@ -21,6 +21,7 @@ pub mod palette;
 pub mod picker;
 pub mod reactions;
 pub mod results;
+pub mod room_info;
 pub mod sanitize;
 pub mod sidebar;
 pub mod status;

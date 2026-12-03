@@ -66,6 +66,7 @@ pub const ACTION_NAMES: &[&str] = &[
     "reply_in_thread",
     "quote_message",
     "cancel_quote",
+    "toggle_room_info",
     "toggle_reply_to_channel",
     "switch_room",
     "show_help",
@@ -150,6 +151,7 @@ pub fn action_from_name(name: &str) -> Option<Action> {
         "reply_in_thread" => Action::ReplyInThread,
         "quote_message" => Action::QuoteMessage,
         "cancel_quote" => Action::CancelQuote,
+        "toggle_room_info" => Action::ToggleRoomInfo,
         "toggle_reply_to_channel" => Action::ToggleReplyToChannel,
         "close_thread" => Action::CloseThread,
         "switch_room" => Action::SwitchRoom,
@@ -221,6 +223,7 @@ pub fn name_of(action: &Action) -> Option<&'static str> {
         Action::ReplyInThread => Some("reply_in_thread"),
         Action::QuoteMessage => Some("quote_message"),
         Action::CancelQuote => Some("cancel_quote"),
+        Action::ToggleRoomInfo => Some("toggle_room_info"),
         Action::ToggleReplyToChannel => Some("toggle_reply_to_channel"),
         Action::CloseThread => Some("close_thread"),
         Action::SwitchRoom => Some("switch_room"),
@@ -273,6 +276,7 @@ pub fn name_of(action: &Action) -> Option<&'static str> {
         | Action::MembersFailed { .. }
         | Action::CustomEmojisLoaded(_)
         | Action::CustomEmojisFailed
+        | Action::RoomInfoLoaded { .. }
         | Action::SiteUrlLoaded(_)
         | Action::SiteUrlFailed
         | Action::RecentsLoaded(_)
@@ -376,6 +380,10 @@ mod tests {
             },
             Action::CustomEmojisLoaded(Vec::new()),
             Action::CustomEmojisFailed,
+            Action::RoomInfoLoaded {
+                room: crate::data::RoomId(String::new()),
+                info: crate::data::RoomInfo::default(),
+            },
             Action::SiteUrlLoaded(String::new()),
             Action::SiteUrlFailed,
             Action::EmojiImageFailed(crate::effect::EmojiRef {

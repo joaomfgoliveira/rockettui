@@ -160,6 +160,10 @@ pub const DESCRIPTIONS: &[(&str, &str)] = &[
         "drop the quote of the message being written",
     ),
     (
+        "toggle_room_info",
+        "show or hide the room's topic, announcement and description",
+    ),
+    (
         "toggle_reply_to_channel",
         "also show the thread reply in the channel",
     ),

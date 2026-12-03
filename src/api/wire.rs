@@ -110,6 +110,16 @@ pub struct WireRoom {
     pub team_main: Option<bool>,
     pub prid: Option<String>,
     pub lm: Option<ApiDate>,
+    /// Room info texts. Untrusted: never printed (`Debug` is not derived on this type).
+    pub topic: Option<String>,
+    pub description: Option<String>,
+    pub announcement: Option<String>,
+}
+
+/// `GET rooms.info`: one room record, the same shape as an entry of `rooms.get`.
+#[derive(Deserialize)]
+pub struct RoomInfoResp {
+    pub room: WireRoom,
 }
 
 #[derive(Deserialize)]
