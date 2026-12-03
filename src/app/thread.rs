@@ -408,7 +408,7 @@ pub fn retarget(app: &mut App, target: InputTarget) {
             thread: target.parent_id().map(str::to_string),
         };
         let live = std::mem::take(&mut app.input);
-        if !live.is_empty() {
+        if !live.is_blank() {
             app.drafts.insert(old, live);
         }
         app.input = app.drafts.remove(&new).unwrap_or_default();
@@ -669,6 +669,7 @@ mod tests {
             tlm: None,
             followers: None,
             refs: None,
+            quote: None,
             attachments: Vec::new(),
         }
     }
@@ -679,6 +680,7 @@ mod tests {
             tlm: Some(ts + 10),
             followers: None,
             refs: None,
+            quote: None,
             attachments: Vec::new(),
             ..msg(id, ts)
         }
@@ -1113,6 +1115,7 @@ mod tests {
                 tlm: Some(300),
                 followers: None,
                 refs: None,
+                quote: None,
                 attachments: Vec::new(),
                 ..parent("p", 110, 3)
             },

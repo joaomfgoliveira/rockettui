@@ -30,6 +30,31 @@ pub struct InputBuffer {
     row: usize,
     col: usize,
     top: usize,
+    /// The message this draft quotes, if any. It lives with the draft, so every switch that moves
+    /// the text (another room, a thread, closing a pane) moves the quote with it.
+    quote: Option<PendingQuote>,
+}
+
+/// The message a draft is going to quote: where it is, who wrote it and what it said, so the
+/// permalink can be built when the draft is sent and the optimistic row can show the quote. Quoted
+/// text is message content: in memory only, and its `Debug` prints lengths.
+#[derive(Clone, PartialEq)]
+pub struct PendingQuote {
+    pub room: crate::data::RoomId,
+    pub message_id: String,
+    pub author: String,
+    pub text: String,
+}
+
+impl std::fmt::Debug for PendingQuote {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "PendingQuote {{ author_len: {}, text_len: {} }}",
+            self.author.len(),
+            self.text.len()
+        )
+    }
 }
 
 impl Default for InputBuffer {
@@ -230,11 +255,33 @@ impl InputBuffer {
             row: 0,
             col: 0,
             top: 0,
+            quote: None,
         }
     }
 
     pub fn is_empty(&self) -> bool {
         self.lines.len() == 1 && self.lines[0].is_empty()
+    }
+
+    /// True when the draft holds nothing worth keeping: no text and no quote. A draft with only a
+    /// quote is kept when the user switches away.
+    pub fn is_blank(&self) -> bool {
+        self.is_empty() && self.quote.is_none()
+    }
+
+    /// The pending quote of this draft.
+    pub fn quote(&self) -> Option<&PendingQuote> {
+        self.quote.as_ref()
+    }
+
+    /// Make `quote` the pending quote, replacing an earlier one.
+    pub fn set_quote(&mut self, quote: PendingQuote) {
+        self.quote = Some(quote);
+    }
+
+    /// Take the pending quote off the draft, leaving the text.
+    pub fn take_quote(&mut self) -> Option<PendingQuote> {
+        self.quote.take()
     }
 
     /// The draft with lines joined by LF.

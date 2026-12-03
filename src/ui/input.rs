@@ -45,7 +45,9 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     } else {
         " Input ".to_string()
     };
-    bar(frame, area, app, app.room_bar_buffer(), &title, live);
+    let buffer = app.room_bar_buffer();
+    let title = with_quote(title, buffer);
+    bar(frame, area, app, buffer, &title, live);
 }
 
 /// The thread's own input bar, under the thread pane.
@@ -63,7 +65,33 @@ pub fn render_thread(frame: &mut Frame, area: Rect, app: &App) {
     } else {
         " Reply ".to_string()
     };
-    bar(frame, area, app, app.thread_bar_buffer(), &title, live);
+    let buffer = app.thread_bar_buffer();
+    let title = with_quote(title, buffer);
+    bar(frame, area, app, buffer, &title, live);
+}
+
+/// Most columns of the quoted author's name a bar title shows.
+const TITLE_AUTHOR_WIDTH: usize = 20;
+
+/// `title` with `, quoting @author` before its closing space when the draft shown has a quote. The
+/// name is untrusted text: sanitized, one line, cut to `TITLE_AUTHOR_WIDTH` columns with `…`.
+fn with_quote(title: String, buffer: Option<&InputBuffer>) -> String {
+    let Some(quote) = buffer.and_then(InputBuffer::quote) else {
+        return title;
+    };
+    let author = crate::ui::sanitize::sanitize_line(&quote.author);
+    let mut name = String::new();
+    let mut width = 0;
+    for c in author.chars() {
+        let w = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+        if width + w > TITLE_AUTHOR_WIDTH {
+            name.push('\u{2026}');
+            break;
+        }
+        name.push(c);
+        width += w;
+    }
+    format!("{}, quoting @{name} ", title.trim_end())
 }
 
 /// The title of a bar whose text is a thread reply, with the also-in-channel state.
@@ -466,5 +494,74 @@ mod tests {
             assert_eq!(n % 2, 0, "row {y}: {}", bar_rows(&app, size));
         }
         insta::assert_snapshot!(bar_rows(&app, size));
+    }
+
+    // --- message-quote: the bar title names the author being quoted ---
+
+    fn quoted_app(author: &str, tcount: u32) -> App {
+        let mut app = app_80x24();
+        let room = app.rooms[0].id.clone();
+        app.open_room(room.clone());
+        let message = crate::data::Message {
+            room_id: room.clone(),
+            author: author.to_string(),
+            tcount,
+            ts: i64::MAX / 4,
+            ..crate::test_util::sample_message("m-q")
+        };
+        app.messages.insert(room.clone(), vec![message]);
+        app.msg_views.remove(&room);
+        app.focus = Focus::Messages;
+        app
+    }
+
+    #[test]
+    fn the_room_bar_title_names_the_quoted_author() {
+        let mut app = quoted_app("bob", 0);
+        assert!(!render_to_string(&app, 80, 24).contains("quoting"));
+        press(&mut app, "gq");
+        let shown = render_to_string(&app, 80, 24);
+        assert!(shown.contains(" Input, quoting @bob "), "{shown}");
+        press(&mut app, "<C-q>");
+        assert!(!render_to_string(&app, 80, 24).contains("quoting"));
+    }
+
+    #[test]
+    fn a_thread_reply_title_keeps_also_to_channel_beside_the_quote() {
+        let mut app = quoted_app("bob", 1);
+        press(&mut app, "gt");
+        press(&mut app, "gq");
+        let shown = render_to_string(&app, 80, 24);
+        assert!(shown.contains("Reply in thread, quoting @bob"), "{shown}");
+        press(&mut app, "<C-b>");
+        let shown = render_to_string(&app, 80, 24);
+        assert!(
+            shown.contains("Reply in thread, also to channel, quoting @bob"),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn an_author_name_in_the_title_is_clean_and_bounded() {
+        let mut app = quoted_app("evil\u{1b}[31m-name-that-is-far-too-long-for-a-title", 0);
+        press(&mut app, "gq");
+        let shown = render_to_string(&app, 80, 24);
+        assert!(!shown.contains('\u{1b}'), "{shown:?}");
+        assert!(shown.contains('\u{2026}'), "the long name is cut: {shown}");
+        assert!(!shown.contains("too-long-for-a-title"), "{shown}");
+    }
+
+    #[test]
+    fn the_room_draft_keeps_its_quote_title_while_the_thread_draft_is_live() {
+        let mut app = quoted_app("bob", 1);
+        press(&mut app, "gqroom<Esc>");
+        press(&mut app, "gt");
+        press(&mut app, "i");
+        let shown = render_to_string(&app, 80, 24);
+        assert!(shown.contains("Reply in thread"), "{shown}");
+        assert!(
+            !shown.contains("quoting"),
+            "the thread draft has no quote: {shown}"
+        );
     }
 }

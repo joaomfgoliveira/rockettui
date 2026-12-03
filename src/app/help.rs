@@ -152,6 +152,14 @@ pub const DESCRIPTIONS: &[(&str, &str)] = &[
         "reply in the thread of the message under the cursor",
     ),
     (
+        "quote_message",
+        "quote the message under the cursor in your next message",
+    ),
+    (
+        "cancel_quote",
+        "drop the quote of the message being written",
+    ),
+    (
         "toggle_reply_to_channel",
         "also show the thread reply in the channel",
     ),

@@ -119,6 +119,7 @@ fn messages(room: &str, count: usize) -> Vec<Message> {
                 tlm: None,
                 followers: None,
                 refs: None,
+                quote: None,
                 attachments: Vec::new(),
                 reactions: Vec::new(),
                 id: format!("{room}-{n:03}"),

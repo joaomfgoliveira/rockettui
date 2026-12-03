@@ -33,6 +33,9 @@ pub struct Editing {
     pub id: String,
     /// The text the edit started from; saving it unchanged sends nothing.
     original: String,
+    /// The link of the quote the message carries, put back in front of the saved text so the
+    /// message keeps its quote. The input bar never shows it (`message-quote`).
+    quote_link: Option<String>,
     /// The room's draft before the edit, put back when the edit ends.
     stash: InputBuffer,
     /// True from the save until its answer: a second Enter does not send a second request.
@@ -90,7 +93,9 @@ pub fn start(app: &mut App) {
     let Some((room, id)) = own_under_cursor(app) else {
         return;
     };
-    let Some(body) = thread::held_message(app, &room, &id).map(|m| m.body.clone()) else {
+    let Some((body, quote_link)) = thread::held_message(app, &room, &id)
+        .map(|m| (m.body.clone(), m.quote.as_ref().map(|q| q.link.clone())))
+    else {
         return;
     };
     // Editing a message of the pane happens in the pane's own bar.
@@ -103,6 +108,7 @@ pub fn start(app: &mut App) {
         id,
         // What the buffer holds after its own sanitizing, so "unchanged" compares like with like.
         original: app.input.text(),
+        quote_link,
         stash,
         in_flight: false,
     });
@@ -146,7 +152,10 @@ pub fn save(app: &mut App) {
     let effect = Effect::EditMessage {
         room: editing.room.clone(),
         id: editing.id.clone(),
-        text: SendText::new(text),
+        text: SendText::new(match &editing.quote_link {
+            Some(link) => format!("[ ]({link}) {text}"),
+            None => text,
+        }),
     };
     app.effects.push(effect);
 }
@@ -279,6 +288,7 @@ mod tests {
             tlm: None,
             followers: None,
             refs: None,
+            quote: None,
             attachments: Vec::new(),
             reactions: Vec::new(),
         }
@@ -392,6 +402,7 @@ mod tests {
             tlm: None,
             followers: None,
             refs: None,
+            quote: None,
             attachments: Vec::new(),
             reactions: Vec::new(),
             ..row("x", OWN, "see [attachment: a.pdf]")
@@ -1055,5 +1066,64 @@ mod tests {
         let mut app = own_app();
         press(&mut app, "e");
         insta::assert_snapshot!("editing_80x24", render_to_string(&app, 80, 24));
+    }
+
+    // --- message-quote: editing a message that quotes ---
+
+    fn quoting_own_app() -> App {
+        let mut app = own_app();
+        let held = app.messages.get_mut(&general()).expect("room");
+        held[1].quote = Some(Box::new(crate::data::Quote {
+            link: "https://chat.example/channel/general?msg=abc".to_string(),
+            author: "bob".to_string(),
+            text: "deploy at 5".to_string(),
+        }));
+        app
+    }
+
+    fn edit_texts(app: &App) -> Vec<String> {
+        app.effects
+            .iter()
+            .filter_map(|e| match e {
+                Effect::EditMessage { text, .. } => Some(text.as_str().to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_edit_input_of_a_quoting_message_holds_only_its_text() {
+        let mut app = quoting_own_app();
+        press(&mut app, "e");
+        assert_eq!(app.input.text(), "my text");
+        assert!(
+            app.input.quote().is_none(),
+            "the quote is not a draft quote"
+        );
+    }
+
+    #[test]
+    fn saving_puts_the_quote_link_back_in_front_of_the_new_text() {
+        let mut app = quoting_own_app();
+        press(&mut app, "e<C-u>new words<CR>");
+        assert_eq!(
+            edit_texts(&app),
+            vec!["[ ](https://chat.example/channel/general?msg=abc) new words".to_string()]
+        );
+    }
+
+    #[test]
+    fn an_unchanged_quoting_message_sends_nothing() {
+        let mut app = quoting_own_app();
+        press(&mut app, "e<CR>");
+        assert!(edit_texts(&app).is_empty());
+        assert!(app.editing.is_none());
+    }
+
+    #[test]
+    fn a_message_without_a_quote_is_saved_as_typed() {
+        let mut app = own_app();
+        press(&mut app, "e<C-u>plain<CR>");
+        assert_eq!(edit_texts(&app), vec!["plain".to_string()]);
     }
 }

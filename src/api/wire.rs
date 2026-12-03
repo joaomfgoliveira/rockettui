@@ -378,6 +378,11 @@ pub struct WireAttach {
     pub audio_url: Option<String>,
     pub audio_type: Option<String>,
     pub audio_size: Option<u64>,
+    /// A quote of another message: the server builds it from a permalink at the start of the text.
+    /// The link to the quoted message, its author's username and its text.
+    pub message_link: Option<String>,
+    pub author_name: Option<String>,
+    pub text: Option<String>,
 }
 
 /// The pixel size the server reports for an image.
@@ -533,4 +538,21 @@ mod tests {
             serde_json::from_str("{\"rid\":\"r\",\"t\":\"c\",\"open\":false}").unwrap();
         assert!(!closed.open);
     }
+}
+
+/// The answer of `GET settings.public` for one setting: the list of settings that match. A value
+/// that is not a string is skipped by the caller.
+#[derive(Deserialize)]
+pub struct PublicSettingsResp {
+    #[serde(default)]
+    pub settings: Vec<PublicSetting>,
+    /// How many public settings the server has in all, for paging.
+    pub total: Option<usize>,
+}
+
+#[derive(Deserialize)]
+pub struct PublicSetting {
+    #[serde(rename = "_id")]
+    pub id: String,
+    pub value: Option<serde_json::Value>,
 }

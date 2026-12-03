@@ -118,6 +118,11 @@ pub enum Action {
     /// Normal mode, messages or thread pane focused (`gR`): start a reply to the message under the
     /// cursor, opening its thread (empty when it has no replies yet).
     ReplyInThread,
+    /// Normal mode, messages or thread pane focused (`gq`): quote the message under the cursor in
+    /// the draft of that pane and start typing.
+    QuoteMessage,
+    /// Insert mode (`<C-q>`): drop the quote of the draft being written, keeping its text.
+    CancelQuote,
     /// Insert mode (`<C-b>`), reply to a thread: toggle whether it is also shown in the channel.
     ToggleReplyToChannel,
     /// Normal mode, messages or thread pane focused (`gf`): follow the thread of the message under
@@ -318,6 +323,10 @@ pub enum Action {
     CustomEmojisLoaded(Vec<crate::data::CustomEmoji>),
     /// The custom emojis could not be fetched; the picker goes on without them.
     CustomEmojisFailed,
+    /// The server's own address arrived (`Effect::LoadSiteUrl`).
+    SiteUrlLoaded(String),
+    /// The server's own address could not be had; quoting says so and asks again next time.
+    SiteUrlFailed,
     /// The emoji box's state file was read (`Effect::LoadRecents`): empty when it was missing or
     /// unusable.
     RecentsLoaded(crate::app::emoji_recents::Recents),
@@ -517,6 +526,8 @@ impl std::fmt::Debug for Action {
                 if result.is_ok() { "ok" } else { "err" }
             ),
             Action::ReplyInThread => write!(f, "ReplyInThread"),
+            Action::QuoteMessage => write!(f, "QuoteMessage"),
+            Action::CancelQuote => write!(f, "CancelQuote"),
             Action::ToggleReplyToChannel => write!(f, "ToggleReplyToChannel"),
             Action::CloseThread => write!(f, "CloseThread"),
             Action::ShowHelp => write!(f, "ShowHelp"),
@@ -645,6 +656,8 @@ impl std::fmt::Debug for Action {
             Action::MembersFailed { room } => write!(f, "MembersFailed({room:?})"),
             Action::CustomEmojisLoaded(list) => write!(f, "CustomEmojisLoaded(<{}>)", list.len()),
             Action::CustomEmojisFailed => write!(f, "CustomEmojisFailed"),
+            Action::SiteUrlLoaded(url) => write!(f, "SiteUrlLoaded(<{}> bytes)", url.len()),
+            Action::SiteUrlFailed => write!(f, "SiteUrlFailed"),
             Action::RecentsLoaded(recents) => write!(f, "RecentsLoaded({recents:?})"),
             Action::EmojiImageReady { emoji, image } => {
                 write!(f, "EmojiImageReady({emoji:?}, {image:?})")
@@ -738,6 +751,7 @@ mod tests {
             tlm: None,
             followers: None,
             refs: None,
+            quote: None,
             attachments: Vec::new(),
             reactions: Vec::new(),
             id: "general-000".to_string(),
@@ -783,6 +797,7 @@ mod tests {
                 tlm: None,
                 followers: None,
                 refs: None,
+                quote: None,
                 attachments: Vec::new(),
                 reactions: Vec::new(),
                 id: "m1".to_string(),
@@ -828,6 +843,7 @@ mod tests {
                 tlm: None,
                 followers: None,
                 refs: None,
+                quote: None,
                 attachments: Vec::new(),
                 reactions: Vec::new(),
                 id: "rt-test-1".to_string(),

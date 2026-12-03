@@ -246,6 +246,34 @@ RT_PROJECT=rockettui-dev9 python3 -I scripts/smoke_pty.py target/debug/rockettui
 - Both end with `finish_clean`: no token or secret in the terminal output, and none of the texts
   after the app leaves the alternate screen.
 
+## Probe quoting (change `message-quote`)
+
+`dev/probe_quote.py` measures how the server turns a message into a quote. It reads the PAT and the
+admin password from the state directory in-process, refuses a server that is not on loopback,
+creates one `rt-probe-quote*` room and deletes it at the end. Every line holds a probe id, an
+endpoint, a status, key names, counts and yes/no flags, never a text, a link or a value.
+
+```sh
+python3 -I dev/probe_quote.py                                # 8.9.1
+RT_PROJECT=rockettui-dev9 python3 -I dev/probe_quote.py      # 9.0.0
+RT_KEEP_ROOM=1 python3 -I dev/probe_quote.py                 # leave the room to look at it (delete it by hand)
+python3 -I dev/probe_quote.py inspect                        # read-only: what the server stored in the kept rooms
+```
+
+| Probe | What it asks |
+|---|---|
+| Q1a / Q1b | a message sent as `[ ](permalink) text` with a link on the address the client connects to: is there a quote attachment? (8.9.1: no) |
+| Q5 | the same inside a thread, quoting the parent, a reply and a message outside it, then `getMessage`: is `tmid` kept? |
+| Q7 | `chat.update` of a quoting message, with the link kept and with it dropped |
+| Q8 | a quote attachment built by the client and sent over `chat.sendMessage`: the server empties it (8.9.1) |
+| Q9 | the Q1 and Q5 sends again with the permalink built from the server's `Site_Url` setting: **the quote is built**, with the keys `attachments, author_icon, author_name, md, message_link, text, ts`; it works with `tmid` and an edit that keeps the link keeps the quote |
+| Q10 | can the app user, without admin rights, read `Site_Url` from `settings.public`? (8.9.1: yes, but the endpoint ignores a filter on `_id` and pages at 100, so the client reads the pages until it finds it; Q10b walks them, Q10d tries `$in`) |
+
+What the client relies on: a message is a quote when its text starts with `[ ](permalink)` and the
+permalink starts with the server's own `Site_Url`, which can differ from the address the client
+connects to. The client sends that prefix, never shows it, and reads the quote back from the
+attachment.
+
 ## Second stack: Rocket.Chat 9.0.0
 
 A fully independent stack (own project, state directory and volume) for the compatibility pass:

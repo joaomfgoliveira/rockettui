@@ -6,8 +6,8 @@
 use crate::api::wire::{ApiDate, WireMsg, WirePrefs, WireRoom, WireSub};
 use crate::api::{HistoryPage, SearchHits, THREAD_ROW_TEXT_CHARS, ThreadRow};
 use crate::data::{
-    Attachment, AttachmentKind, CustomEmoji, Folder, FolderId, Message, MessageKind, Reaction,
-    Refs, Room, RoomId, RoomKind, SendState, ThreadUnread, Unread,
+    Attachment, AttachmentKind, CustomEmoji, Folder, FolderId, Message, MessageKind, Quote,
+    Reaction, Refs, Room, RoomId, RoomKind, SendState, ThreadUnread, Unread,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -213,6 +213,15 @@ fn kind_and_body(msg: &WireMsg) -> (MessageKind, String) {
 /// per-message mapper: history uses it for every message and `chat.sendMessage` for its answer.
 pub fn message(room: &RoomId, msg: WireMsg) -> Message {
     let (kind, body) = kind_and_body(&msg);
+    let quote = if kind == MessageKind::Normal && msg.t.is_none() {
+        quote_of(&msg)
+    } else {
+        None
+    };
+    let body = match &quote {
+        Some(q) => strip_quote_link(&body, &q.link).to_string(),
+        None => body,
+    };
     let edited = msg.edited_at.is_some() && kind != MessageKind::Deleted;
     let plain_text = is_plain_text(&msg, kind);
     let attachments = if kind == MessageKind::Normal && msg.t.is_none() {
@@ -254,7 +263,53 @@ pub fn message(room: &RoomId, msg: WireMsg) -> Message {
         followers,
         refs,
         attachments,
+        quote,
     }
+}
+
+/// The quote of one wire message: its first attachment that has a link, an author and a text, all
+/// three non-empty. A message whose attachment lacks one of them has no quote and is drawn as
+/// before.
+fn quote_of(msg: &WireMsg) -> Option<Box<Quote>> {
+    let non_empty = |v: &Option<String>| v.clone().filter(|s| !s.trim().is_empty());
+    msg.attachments.iter().find_map(|a| {
+        Some(Box::new(Quote {
+            link: non_empty(&a.message_link)?,
+            author: non_empty(&a.author_name)?,
+            text: non_empty(&a.text)?,
+        }))
+    })
+}
+
+/// The id a message permalink points at: the value of its `msg` query parameter.
+fn link_msg_id(link: &str) -> Option<&str> {
+    let query = link.split_once('?')?.1;
+    query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("msg="))
+        .filter(|id| !id.is_empty())
+}
+
+/// True when two permalinks are the same link: equal, or pointing at the same message.
+pub(crate) fn same_quote_link(a: &str, b: &str) -> bool {
+    a == b || matches!((link_msg_id(a), link_msg_id(b)), (Some(x), Some(y)) if x == y)
+}
+
+/// `body` without the link the server keeps at the start of a quoting message (`[ ](link)`), and
+/// the one space after it. Only that link is taken off, and only when it is the quote's own; any
+/// other text or link stays.
+pub(crate) fn strip_quote_link<'a>(body: &'a str, quote_link: &str) -> &'a str {
+    let Some(rest) = body.strip_prefix("[ ](") else {
+        return body;
+    };
+    let Some((link, after)) = rest.split_once(')') else {
+        return body;
+    };
+    if !same_quote_link(link, quote_link) {
+        return body;
+    }
+    // Other clients put a space or a line break between the link and the text.
+    after.trim_start_matches([' ', '\r', '\n'])
 }
 
 /// The only prefix of a path the client may fetch: files the server itself stores.
@@ -335,7 +390,7 @@ fn attachments(msg: &WireMsg) -> Vec<Attachment> {
             dims: None,
         });
     }
-    for a in &msg.attachments {
+    for a in msg.attachments.iter().filter(|a| a.message_link.is_none()) {
         let name = a.title.as_deref().unwrap_or("");
         // The file the attachment serves: an image, else a video, else an audio file, each with
         // its own media type and size.
@@ -526,7 +581,7 @@ fn is_plain_text(msg: &WireMsg, kind: MessageKind) -> bool {
         && msg.content.is_none()
         && msg.file.is_none()
         && msg.files.is_empty()
-        && msg.attachments.is_empty()
+        && msg.attachments.iter().all(|a| a.message_link.is_some())
 }
 
 /// One page of history (the server sends it newest first) as oldest-first messages.
@@ -1784,5 +1839,110 @@ mod tests {
                 .attachments
                 .is_empty()
         );
+    }
+
+    // --- message-quote: the quote attachment and the link the server keeps in the text ---
+
+    const QLINK: &str = "https://chat.example/channel/general?msg=abc123";
+
+    fn quoting(text: &str, attachment: &str) -> Message {
+        one(&format!(
+            "{{\"_id\":\"q1\",\"msg\":{},\"attachments\":[{attachment}],\"ts\":\"2026-11-16T10:00:00.000Z\",\"u\":{{\"username\":\"bob\"}}}}",
+            serde_json::to_string(text).unwrap()
+        ))
+    }
+
+    fn quote_attachment(link: &str) -> String {
+        format!(
+            "{{\"message_link\":\"{link}\",\"author_name\":\"alice\",\"text\":\"deploy at 5\",\"ts\":\"2026-11-16T09:00:00.000Z\"}}"
+        )
+    }
+
+    #[test]
+    fn a_full_quote_is_kept_and_its_link_taken_off_the_body() {
+        let m = quoting(&format!("[ ]({QLINK}) agreed"), &quote_attachment(QLINK));
+        let q = m.quote.as_ref().expect("a quote");
+        assert_eq!(
+            (q.link.as_str(), q.author.as_str(), q.text.as_str()),
+            (QLINK, "alice", "deploy at 5")
+        );
+        assert_eq!(m.body, "agreed");
+        assert!(m.plain_text, "the quote does not make the message unplain");
+        assert!(m.attachments.is_empty(), "a quote is not a file");
+    }
+
+    #[test]
+    fn the_same_message_under_another_host_still_matches() {
+        let other = "http://localhost:3000/channel/general?msg=abc123";
+        let m = quoting(&format!("[ ]({other}) agreed"), &quote_attachment(QLINK));
+        assert_eq!(m.body, "agreed");
+    }
+
+    #[test]
+    fn a_different_leading_link_stays() {
+        let text = "[ ](https://chat.example/channel/general?msg=zzz) agreed";
+        let m = quoting(text, &quote_attachment(QLINK));
+        assert!(m.quote.is_some());
+        assert_eq!(m.body, text);
+    }
+
+    #[test]
+    fn a_second_link_in_the_text_stays() {
+        let m = quoting(
+            &format!("[ ]({QLINK}) see [docs](https://example.org/x)"),
+            &quote_attachment(QLINK),
+        );
+        assert_eq!(m.body, "see [docs](https://example.org/x)");
+    }
+
+    #[test]
+    fn a_line_break_after_the_quote_link_is_not_left_on_the_body() {
+        let link = "https://chat.example/channel/general?msg=abc";
+        let body = format!("[ ]({link})\nfaaaah");
+        assert_eq!(strip_quote_link(&body, link), "faaaah");
+        let body = format!("[ ]({link}) \r\n faaaah");
+        assert_eq!(strip_quote_link(&body, link), "faaaah");
+    }
+
+    #[test]
+    fn an_attachment_without_text_or_author_is_no_quote() {
+        let no_text = format!("{{\"message_link\":\"{QLINK}\",\"author_name\":\"alice\"}}");
+        let m = quoting(&format!("[ ]({QLINK}) hi"), &no_text);
+        assert!(m.quote.is_none());
+        assert_eq!(m.body, format!("[ ]({QLINK}) hi"), "drawn as before");
+        let blank =
+            format!("{{\"message_link\":\"{QLINK}\",\"author_name\":\" \",\"text\":\"x\"}}");
+        assert!(quoting("hi", &blank).quote.is_none());
+    }
+
+    #[test]
+    fn a_message_without_attachments_has_no_quote() {
+        let m = one(
+            "{\"_id\":\"n1\",\"msg\":\"[ ](https://x/channel/g?msg=a) hi\",\"ts\":\"2026-11-16T10:00:00.000Z\",\"u\":{\"username\":\"bob\"}}",
+        );
+        assert!(m.quote.is_none());
+        assert_eq!(m.body, "[ ](https://x/channel/g?msg=a) hi");
+    }
+
+    #[test]
+    fn a_quote_next_to_a_file_keeps_both() {
+        let m = quoting(
+            &format!("[ ]({QLINK}) look"),
+            &format!("{},{{\"title\":\"t.pdf\"}}", quote_attachment(QLINK)),
+        );
+        assert!(m.quote.is_some());
+        assert_eq!(m.attachments.len(), 1);
+        assert!(!m.plain_text, "a real attachment still makes it unplain");
+        assert_eq!(m.body, "look [attachment: t.pdf]");
+    }
+
+    #[test]
+    fn debug_of_a_quoting_message_hides_the_quote() {
+        let m = quoting(&format!("[ ]({QLINK}) agreed"), &quote_attachment(QLINK));
+        let shown = format!("{m:?}");
+        for secret in ["alice", "deploy at 5", "abc123", "chat.example", "agreed"] {
+            assert!(!shown.contains(secret), "{secret} reached Debug: {shown}");
+        }
+        assert!(shown.contains("text_len"));
     }
 }

@@ -64,6 +64,8 @@ pub const ACTION_NAMES: &[&str] = &[
     "toggle_follow_thread",
     "close_thread",
     "reply_in_thread",
+    "quote_message",
+    "cancel_quote",
     "toggle_reply_to_channel",
     "switch_room",
     "show_help",
@@ -146,6 +148,8 @@ pub fn action_from_name(name: &str) -> Option<Action> {
         "list_threads" => Action::ListThreads,
         "toggle_follow_thread" => Action::ToggleFollowThread,
         "reply_in_thread" => Action::ReplyInThread,
+        "quote_message" => Action::QuoteMessage,
+        "cancel_quote" => Action::CancelQuote,
         "toggle_reply_to_channel" => Action::ToggleReplyToChannel,
         "close_thread" => Action::CloseThread,
         "switch_room" => Action::SwitchRoom,
@@ -215,6 +219,8 @@ pub fn name_of(action: &Action) -> Option<&'static str> {
         Action::ListThreads => Some("list_threads"),
         Action::ToggleFollowThread => Some("toggle_follow_thread"),
         Action::ReplyInThread => Some("reply_in_thread"),
+        Action::QuoteMessage => Some("quote_message"),
+        Action::CancelQuote => Some("cancel_quote"),
         Action::ToggleReplyToChannel => Some("toggle_reply_to_channel"),
         Action::CloseThread => Some("close_thread"),
         Action::SwitchRoom => Some("switch_room"),
@@ -267,6 +273,8 @@ pub fn name_of(action: &Action) -> Option<&'static str> {
         | Action::MembersFailed { .. }
         | Action::CustomEmojisLoaded(_)
         | Action::CustomEmojisFailed
+        | Action::SiteUrlLoaded(_)
+        | Action::SiteUrlFailed
         | Action::RecentsLoaded(_)
         | Action::EmojiImageReady { .. }
         | Action::EmojiImageFailed(_)
@@ -368,6 +376,8 @@ mod tests {
             },
             Action::CustomEmojisLoaded(Vec::new()),
             Action::CustomEmojisFailed,
+            Action::SiteUrlLoaded(String::new()),
+            Action::SiteUrlFailed,
             Action::EmojiImageFailed(crate::effect::EmojiRef {
                 name: "n".to_string(),
                 etag: "e".to_string(),
