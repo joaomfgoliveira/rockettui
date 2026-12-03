@@ -997,6 +997,54 @@ mod tests {
     }
 
     #[test]
+    fn quote_actions_default_rebind_unbind() {
+        let is = |keymap: &Keymap, mode: Mode, keys: &str, want: Action| {
+            matches!(
+                keymap.lookup(mode, &parse_keys(keys).unwrap()),
+                Lookup::Exact(a) if *a == want
+            )
+        };
+        for preset in [KeymapPreset::Vim, KeymapPreset::VimExtras] {
+            let keymap = build(preset, None, &mut Vec::new());
+            assert!(
+                is(&keymap, Mode::Normal, "gq", Action::QuoteMessage),
+                "{preset:?}"
+            );
+            assert!(
+                is(&keymap, Mode::Insert, "<C-q>", Action::CancelQuote),
+                "{preset:?}"
+            );
+            assert!(
+                is(&keymap, Mode::Normal, "gR", Action::ReplyInThread),
+                "{preset:?}"
+            );
+            assert!(
+                is(&keymap, Mode::Normal, "gg", Action::GotoTop),
+                "{preset:?}"
+            );
+        }
+        // Rebound to another key: the default stays too.
+        let src = "[normal]\n\"Q\" = \"quote_message\"\n[insert]\n\"<C-x>\" = \"cancel_quote\"\n";
+        assert!(errors(src).is_empty(), "{:?}", problems(src));
+        let keymap = built(src);
+        assert!(is(&keymap, Mode::Normal, "Q", Action::QuoteMessage));
+        assert!(is(&keymap, Mode::Normal, "gq", Action::QuoteMessage));
+        assert!(is(&keymap, Mode::Insert, "<C-x>", Action::CancelQuote));
+        // Unbound.
+        let keymap = built("[normal]\n\"gq\" = \"none\"\n[insert]\n\"<C-q>\" = \"none\"\n");
+        assert_eq!(lookup_kind(&keymap, Mode::Normal, "gq"), "none");
+        assert_eq!(lookup_kind(&keymap, Mode::Insert, "<C-q>"), "none");
+        assert!(is(&keymap, Mode::Normal, "gg", Action::GotoTop));
+        for (action, name) in [
+            (Action::QuoteMessage, "quote_message"),
+            (Action::CancelQuote, "cancel_quote"),
+        ] {
+            assert_eq!(crate::input::actions::name_of(&action), Some(name));
+            assert!(crate::input::actions::ACTION_NAMES.contains(&name));
+        }
+    }
+
+    #[test]
     fn play_video_fullscreen_default_rebind_unbind() {
         let is = |keymap: &Keymap, keys: &str, want: Action| {
             matches!(
@@ -1381,7 +1429,7 @@ mod tests {
         assert_eq!(lookup_kind(&keymap, Mode::Normal, "g"), "prefix");
         // Unbinding all of them leaves nothing: g is no longer a prefix.
         let keymap = built(
-            "[normal]\ngg = \"none\"\ngr = \"none\"\ngt = \"none\"\ngR = \"none\"\ngf = \"none\"\ngT = \"none\"\ngc = \"none\"\ngp = \"none\"\ngo = \"none\"\ngv = \"none\"\ngV = \"none\"\ngx = \"none\"\n",
+            "[normal]\ngg = \"none\"\ngr = \"none\"\ngt = \"none\"\ngR = \"none\"\ngf = \"none\"\ngT = \"none\"\ngc = \"none\"\ngp = \"none\"\ngo = \"none\"\ngv = \"none\"\ngV = \"none\"\ngx = \"none\"\ngq = \"none\"\n",
         );
         assert_eq!(lookup_kind(&keymap, Mode::Normal, "gg"), "none");
         assert_eq!(lookup_kind(&keymap, Mode::Normal, "gr"), "none");
@@ -1395,13 +1443,14 @@ mod tests {
         assert_eq!(lookup_kind(&keymap, Mode::Normal, "gv"), "none");
         assert_eq!(lookup_kind(&keymap, Mode::Normal, "gV"), "none");
         assert_eq!(lookup_kind(&keymap, Mode::Normal, "gx"), "none");
+        assert_eq!(lookup_kind(&keymap, Mode::Normal, "gq"), "none");
         assert_eq!(lookup_kind(&keymap, Mode::Normal, "g"), "none");
     }
 
     #[test]
     fn none_gg_then_bind_g() {
         // TOML iterates `g` before `gg`; the result must not depend on it.
-        let src = "[normal]\ngg = \"none\"\ngr = \"none\"\ngt = \"none\"\ngR = \"none\"\ngf = \"none\"\ngT = \"none\"\ngc = \"none\"\ngp = \"none\"\ngo = \"none\"\ngv = \"none\"\ngV = \"none\"\ngx = \"none\"\ng = \"goto_top\"\n";
+        let src = "[normal]\ngg = \"none\"\ngr = \"none\"\ngt = \"none\"\ngR = \"none\"\ngf = \"none\"\ngT = \"none\"\ngc = \"none\"\ngp = \"none\"\ngo = \"none\"\ngv = \"none\"\ngV = \"none\"\ngx = \"none\"\ngq = \"none\"\ng = \"goto_top\"\n";
         assert!(errors(src).is_empty(), "{:?}", problems(src));
         let keymap = built(src);
         let g = parse_keys("g").unwrap();
@@ -1414,9 +1463,9 @@ mod tests {
 
     #[test]
     fn prefix_clash_names_both() {
-        // `g` is the prefix of twelve default bindings, `gg`, `gr`, `gc`, `gp`, `go`, `gv`, `gV`, `gt`, `gR`, `gf`, `gT` and `gx`: one error for each.
+        // `g` is the prefix of thirteen default bindings, `gg`, `gr`, `gc`, `gp`, `go`, `gv`, `gV`, `gt`, `gR`, `gf`, `gT`, `gx` and `gq`: one error for each.
         let found = errors("[normal]\ng = \"goto_top\"\n");
-        assert_eq!(found.len(), 12, "{found:?}");
+        assert_eq!(found.len(), 13, "{found:?}");
         assert_eq!(line_of(&found[0]), Some(2));
         assert!(found.iter().all(|p| p.message.contains("`g`")), "{found:?}");
         assert!(
@@ -1433,8 +1482,8 @@ mod tests {
         );
         // Unbinding one of them is not enough; unbinding all resolves it.
         let half = "[normal]\ng = \"goto_top\"\ngg = \"none\"\n";
-        assert_eq!(errors(half).len(), 11);
-        let resolved = "[normal]\ng = \"goto_top\"\ngg = \"none\"\ngr = \"none\"\ngt = \"none\"\ngR = \"none\"\ngf = \"none\"\ngT = \"none\"\ngc = \"none\"\ngp = \"none\"\ngo = \"none\"\ngv = \"none\"\ngV = \"none\"\ngx = \"none\"\n";
+        assert_eq!(errors(half).len(), 12);
+        let resolved = "[normal]\ng = \"goto_top\"\ngg = \"none\"\ngr = \"none\"\ngt = \"none\"\ngR = \"none\"\ngf = \"none\"\ngT = \"none\"\ngc = \"none\"\ngp = \"none\"\ngo = \"none\"\ngv = \"none\"\ngV = \"none\"\ngx = \"none\"\ngq = \"none\"\n";
         assert!(errors(resolved).is_empty());
     }
 

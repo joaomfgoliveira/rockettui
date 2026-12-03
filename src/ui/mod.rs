@@ -143,6 +143,7 @@ mod tests {
                 tlm: None,
                 followers: None,
                 refs: None,
+                quote: None,
                 attachments: Vec::new(),
                 reactions: Vec::new(),
                 id: "hostile-0".to_string(),

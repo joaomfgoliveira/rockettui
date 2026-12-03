@@ -177,6 +177,10 @@ pub fn default_bindings() -> Vec<(Mode, &'static str, Action)> {
         // thread even when it has no replies yet. `<C-b>` (`toggle_reply_to_channel`) in Insert
         // mode marks the reply to be shown in the channel too.
         (Mode::Normal, "gR", Action::ReplyInThread),
+        // `gq` (`quote_message`) quotes the message under the cursor in the draft of the focused
+        // pane and starts typing. `<C-q>` (`cancel_quote`) in Insert mode drops the quote and
+        // keeps the text.
+        (Mode::Normal, "gq", Action::QuoteMessage),
         // `+` (`react_message`) opens the reaction picker for the message under the cursor.
         (Mode::Normal, "+", Action::ReactMessage),
         // `<C-k>` (`switch_room`) opens the room switcher from any pane.
@@ -199,6 +203,7 @@ pub fn default_bindings() -> Vec<(Mode, &'static str, Action)> {
         (Mode::Insert, "<A-CR>", Action::InsertNewline),
         (Mode::Insert, "<C-j>", Action::InsertNewline),
         (Mode::Insert, "<C-b>", Action::ToggleReplyToChannel),
+        (Mode::Insert, "<C-q>", Action::CancelQuote),
         (Mode::Insert, "<BS>", Action::DeleteBack),
         (Mode::Insert, "<C-w>", Action::DeleteWordBack),
         (Mode::Insert, "<C-u>", Action::DeleteToLineStart),

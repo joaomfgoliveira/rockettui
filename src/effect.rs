@@ -318,6 +318,9 @@ pub enum Effect {
     /// Fetch the server's custom emojis with `GET emoji-custom.list`. Answers
     /// `Action::CustomEmojisLoaded` or `Action::CustomEmojisFailed`.
     LoadCustomEmojis,
+    /// Ask the server for its own address (`Site_Url`) with `GET settings.public`, the start of every
+    /// quote link. Answers `Action::SiteUrlLoaded` or `Action::SiteUrlFailed`.
+    LoadSiteUrl,
     /// Read the emoji box's state file (`emoji-recents` under the state directory). Answers
     /// `Action::RecentsLoaded`, with nothing in it when the file is missing or unusable. Needs no
     /// server.
@@ -473,6 +476,7 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
                 Effect::React { .. } => Action::ReactFailed { error },
                 Effect::FollowThread { follow, .. } => Action::FollowFailed { follow, error },
                 Effect::LoadCustomEmojis => Action::CustomEmojisFailed,
+                Effect::LoadSiteUrl => Action::SiteUrlFailed,
                 Effect::LoadMembers { room, .. } => Action::MembersFailed { room },
                 Effect::FetchEmojiImage(emoji) => Action::EmojiImageFailed(emoji),
                 Effect::FetchAttachmentImage(image) => Action::AttachmentImageFailed(image),
@@ -731,6 +735,10 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
         Effect::LoadCustomEmojis => match client.custom_emojis().await {
             Ok(list) => vec![Action::CustomEmojisLoaded(list)],
             Err(_) => vec![Action::CustomEmojisFailed],
+        },
+        Effect::LoadSiteUrl => match client.site_url().await {
+            Ok(url) => vec![Action::SiteUrlLoaded(url)],
+            Err(_) => vec![Action::SiteUrlFailed],
         },
         Effect::FetchEmojiImage(emoji) => {
             vec![fetch_emoji_image(&client, cache_dir_from_env().as_deref(), emoji).await]
@@ -1846,6 +1854,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn site_url_effect_actions() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/settings.public"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(
+                r#"{"settings":[{"_id":"Site_Url","value":"https://chat.example"}]}"#,
+                "application/json",
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        assert_eq!(
+            run(Ok(client_for(&server)), Effect::LoadSiteUrl).await,
+            [Action::SiteUrlLoaded("https://chat.example".to_string())]
+        );
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/settings.public"))
+            .respond_with(ResponseTemplate::new(503).set_body_raw("{}", "application/json"))
+            .mount(&server)
+            .await;
+        assert_eq!(
+            run(Ok(client_for(&server)), Effect::LoadSiteUrl).await,
+            [Action::SiteUrlFailed]
+        );
+    }
+
+    #[tokio::test]
     async fn custom_emojis_effect_actions() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
@@ -1991,6 +2028,7 @@ mod tests {
             tlm: None,
             followers: None,
             refs: None,
+            quote: None,
             attachments: Vec::new(),
             reactions: Vec::new(),
             id: "rt-test-1".to_string(),

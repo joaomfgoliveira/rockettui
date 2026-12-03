@@ -164,6 +164,11 @@ const FOLLOW_ACTION: (&str, &str) = ("toggle_follow_thread", "follow or unfollow
 /// a real action.
 const REPLY_ACTION: (&str, &str) = ("reply_in_thread", "reply in its thread");
 
+/// The quote action: listed on a message that can be quoted (an ordinary message that is not still
+/// being sent), in the messages pane and in the thread pane, right after the reply action. A test
+/// checks the name is a real action.
+const QUOTE_ACTION: (&str, &str) = ("quote_message", "quote it in your next message");
+
 /// The react action: listed on a message the user can react to, after the message's own actions
 /// and before the reactions row and the jumps (`lines` places it). Not part of `Kind::actions`
 /// because it depends on the message, not on its kind. A test checks the name is a real action.
@@ -291,6 +296,9 @@ pub fn lines(app: &App) -> Context {
     }
     if is_message && thread::replyable_under_cursor(app) {
         message_actions.push(REPLY_ACTION);
+    }
+    if (is_message || kind == Kind::Thread) && crate::app::quote::quotable_under_cursor(app) {
+        message_actions.push(QUOTE_ACTION);
     }
     if is_message && react::reactable_under_cursor(app) {
         message_actions.push(REACT_ACTION);
@@ -474,6 +482,7 @@ mod tests {
                 "edit the message",
                 "delete the message",
                 "reply in its thread",
+                "quote it in your next message",
                 "add or remove your reaction",
                 "jump to the oldest message",
                 "jump to the newest message",
@@ -485,12 +494,13 @@ mod tests {
         assert_eq!(ctx.rows[0].keys, "e");
         assert_eq!(ctx.rows[1].keys, "dd");
         assert_eq!(ctx.rows[2].keys, "gR");
-        assert_eq!(ctx.rows[3].keys, "+");
-        assert_eq!(ctx.rows[4].keys, "gg");
-        assert_eq!(ctx.rows[5].keys, "G");
-        assert_eq!(ctx.rows[6].keys, "/");
-        assert_eq!(ctx.rows[7].keys, "n");
-        assert_eq!(ctx.rows[8].keys, "N");
+        assert_eq!(ctx.rows[3].keys, "gq");
+        assert_eq!(ctx.rows[4].keys, "+");
+        assert_eq!(ctx.rows[5].keys, "gg");
+        assert_eq!(ctx.rows[6].keys, "G");
+        assert_eq!(ctx.rows[7].keys, "/");
+        assert_eq!(ctx.rows[8].keys, "n");
+        assert_eq!(ctx.rows[9].keys, "N");
     }
 
     #[test]
@@ -530,6 +540,7 @@ mod tests {
             descs(&ctx),
             [
                 "reply in its thread",
+                "quote it in your next message",
                 "add or remove your reaction",
                 "show who reacted",
                 "jump to the oldest message",
@@ -540,8 +551,9 @@ mod tests {
             ]
         );
         assert_eq!(ctx.rows[0].keys, "gR");
-        assert_eq!(ctx.rows[1].keys, "+");
-        assert_eq!(ctx.rows[2].keys, "gr");
+        assert_eq!(ctx.rows[1].keys, "gq");
+        assert_eq!(ctx.rows[2].keys, "+");
+        assert_eq!(ctx.rows[3].keys, "gr");
     }
 
     #[test]
@@ -551,11 +563,12 @@ mod tests {
         let ctx = lines(&app);
         assert_eq!(ctx.kind, Kind::OwnMessage);
         assert_eq!(
-            descs(&ctx)[..5],
+            descs(&ctx)[..6],
             [
                 "edit the message",
                 "delete the message",
                 "reply in its thread",
+                "quote it in your next message",
                 "add or remove your reaction",
                 "show who reacted"
             ]
@@ -585,7 +598,7 @@ mod tests {
         let mut app = messages_app_in(rebound, "someone-else", SendState::Sent);
         react(&mut app);
         // Both the new key and the preset key are bound; every key is listed, sorted.
-        assert_eq!(lines(&app).rows[2].keys, "R gr");
+        assert_eq!(lines(&app).rows[3].keys, "R gr");
 
         let unbound = app_with_config(config_from_keymap("[normal]\n\"gr\" = \"none\"\n"), 80, 24);
         let mut app = messages_app_in(unbound, "someone-else", SendState::Sent);
@@ -948,6 +961,69 @@ mod tests {
     }
 
     #[test]
+    fn an_ordinary_message_lists_quoting_it_after_the_reply_row() {
+        let app = messages_app("someone-else", SendState::Sent);
+        let ctx = lines(&app);
+        let at = descs(&ctx)
+            .iter()
+            .position(|d| *d == QUOTE_ACTION.1)
+            .expect("a row for quoting");
+        assert_eq!(ctx.rows[at].keys, "gq");
+        let reply = descs(&ctx)
+            .iter()
+            .position(|d| *d == REPLY_ACTION.1)
+            .expect("a row for replying");
+        assert_eq!(at, reply + 1);
+    }
+
+    #[test]
+    fn no_quote_row_on_a_system_message_a_deleted_one_or_one_being_sent() {
+        let has = |app: &App| descs(&lines(app)).contains(&QUOTE_ACTION.1);
+        let mut app = messages_app("someone-else", SendState::Sent);
+        let room = app.current_room.clone().unwrap();
+        for kind in [MessageKind::System, MessageKind::Deleted] {
+            app.messages.get_mut(&room).unwrap()[0].kind = kind;
+            assert!(!has(&app), "{kind:?}");
+        }
+        let sending = messages_app("me", SendState::Queued { reconcile: false });
+        assert!(!has(&sending));
+        let mut elsewhere = messages_app("someone-else", SendState::Sent);
+        elsewhere.focus = Focus::Input;
+        assert!(!has(&elsewhere));
+    }
+
+    #[test]
+    fn the_quote_row_follows_the_live_keymap() {
+        let row_keys = |src: &str| {
+            let configured = app_with_config(config_from_keymap(src), 80, 24);
+            let app = messages_app_in(configured, "someone-else", SendState::Sent);
+            lines(&app)
+                .rows
+                .iter()
+                .find(|r| r.desc == QUOTE_ACTION.1)
+                .map(|r| r.keys.clone())
+        };
+        assert_eq!(
+            row_keys("[normal]\n\"Q\" = \"quote_message\"\n").as_deref(),
+            Some("Q gq")
+        );
+        assert_eq!(row_keys("[normal]\n\"gq\" = \"none\"\n"), None);
+    }
+
+    #[test]
+    fn the_quote_action_is_a_real_described_action() {
+        let (name, desc) = QUOTE_ACTION;
+        assert!(ACTION_NAMES.contains(&name));
+        assert!(!desc.is_empty());
+        assert!(
+            crate::app::help::DESCRIPTIONS
+                .iter()
+                .any(|(n, _)| *n == name),
+            "{name} has no help description"
+        );
+    }
+
+    #[test]
     fn the_show_image_action_is_a_real_described_action() {
         let (name, desc) = IMAGE_ACTION;
         assert!(ACTION_NAMES.contains(&name));
@@ -1228,6 +1304,7 @@ mod tests {
             descs(&ctx),
             [
                 "reply in its thread",
+                "quote it in your next message",
                 "add or remove your reaction",
                 "jump to the oldest message",
                 "jump to the newest message",

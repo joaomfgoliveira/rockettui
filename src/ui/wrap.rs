@@ -249,7 +249,7 @@ pub fn render_rows(msg: &Message, width: u16, ctx: &RowCtx) -> Vec<Line<'static>
             let prefix_width = time_col + 1 + col + 2;
             let body_width = body_width(msg, width, ctx);
             let indent = " ".repeat(prefix_width);
-            tag_reply(msg, body_rows(msg, body_width, body_style, ctx), ctx)
+            quote_and_body_rows(msg, body_width, body_style, ctx)
                 .into_iter()
                 .enumerate()
                 .map(|(i, mut spans)| {
@@ -286,7 +286,7 @@ pub fn render_rows(msg: &Message, width: u16, ctx: &RowCtx) -> Vec<Line<'static>
             }
             std::iter::once(Line::from(header))
                 .chain(
-                    tag_reply(msg, body_rows(msg, body_width, body_style, ctx), ctx)
+                    quote_and_body_rows(msg, body_width, body_style, ctx)
                         .into_iter()
                         .map(|mut spans| {
                             spans.insert(0, Span::raw("  "));
@@ -296,6 +296,60 @@ pub fn render_rows(msg: &Message, width: u16, ctx: &RowCtx) -> Vec<Line<'static>
                 .collect()
         }
     }
+}
+
+/// The most rows of quoted text a message shows; a longer quote is cut and ends with `...`.
+const QUOTE_MAX_ROWS: usize = 3;
+
+/// The quote rows of `msg` at `width` columns, as spans without any prefix, above its body: the
+/// quoted author and text as plain text behind the quote gutter of `theme.markers.quote`, in
+/// `theme.messages_quote`, wrapped to `width` and cut after `QUOTE_MAX_ROWS` rows with `...`. A
+/// message without a quote has none.
+fn quote_rows(msg: &Message, width: usize, ctx: &RowCtx) -> Vec<Vec<Span<'static>>> {
+    let Some(quote) = msg
+        .quote
+        .as_ref()
+        .filter(|_| msg.kind == MessageKind::Normal)
+    else {
+        return Vec::new();
+    };
+    let gutter = format!("{} ", sanitize_line(&ctx.theme.markers.quote));
+    let inner = width.saturating_sub(gutter.width()).max(MIN_BODY);
+    let text = format!(
+        "@{}: {}",
+        sanitize_line(&quote.author),
+        sanitize_line(&quote.text)
+    );
+    let mut rows = wrap_body(&text, inner);
+    if rows.len() > QUOTE_MAX_ROWS {
+        rows.truncate(QUOTE_MAX_ROWS);
+        if let Some(last) = rows.last_mut() {
+            while last.width() + 3 > inner {
+                last.pop();
+            }
+            last.push_str("...");
+        }
+    }
+    rows.into_iter()
+        .map(|row| {
+            vec![Span::styled(
+                format!("{gutter}{row}"),
+                ctx.theme.messages_quote,
+            )]
+        })
+        .collect()
+}
+
+/// The quote rows of `msg` followed by its body rows, the thread-reply tag on the body's first row.
+fn quote_and_body_rows(
+    msg: &Message,
+    width: usize,
+    body_style: ratatui::style::Style,
+    ctx: &RowCtx,
+) -> Vec<Vec<Span<'static>>> {
+    let mut rows = quote_rows(msg, width, ctx);
+    rows.extend(tag_reply(msg, body_rows(msg, width, body_style, ctx), ctx));
+    rows
 }
 
 /// The body rows of `msg` at `width` columns, as spans without any prefix. A deleted message is
@@ -1177,6 +1231,7 @@ pub fn continues(
     };
     let plain = |m: &Message| m.kind == MessageKind::Normal && m.send == SendState::Sent;
     plain(msg)
+        && msg.quote.is_none()
         && plain(prev)
         && msg.author == prev.author
         && msg.tmid == prev.tmid
@@ -1257,6 +1312,7 @@ mod tests {
             tlm: None,
             followers: None,
             refs: None,
+            quote: None,
             attachments: Vec::new(),
             reactions: Vec::new(),
             id: "m-0".to_string(),
@@ -1989,6 +2045,7 @@ mod tests {
             tlm: None,
             followers: None,
             refs: None,
+            quote: None,
             attachments: Vec::new(),
             reactions: Vec::new(),
             ..msg(author, body)
@@ -2099,6 +2156,7 @@ mod tests {
             tlm: None,
             followers: None,
             refs: None,
+            quote: None,
             attachments: Vec::new(),
             reactions: Vec::new(),
             ..deleted("alice")
@@ -2155,6 +2213,7 @@ mod tests {
             tlm: None,
             followers: None,
             refs: None,
+            quote: None,
             attachments: Vec::new(),
             reactions: Vec::new(),
             id: format!("m{ts}"),
@@ -2406,6 +2465,140 @@ mod tests {
                 );
             }
         }
+    }
+
+    // --- message-quote: the quote rows above the body ---
+
+    fn quoting(text: &str) -> Message {
+        Message {
+            quote: Some(Box::new(crate::data::Quote {
+                link: "https://chat.example/channel/general?msg=abc".to_string(),
+                author: "alice".to_string(),
+                text: text.to_string(),
+            })),
+            ..msg("bob", "agreed")
+        }
+    }
+
+    fn row_ctx_for_tests<'a>(
+        format: &'a TimeFormat,
+        theme: &'a Theme,
+        aliases: &'a HashMap<String, String>,
+    ) -> RowCtx<'a> {
+        RowCtx {
+            layout: MessageLayout::TwoLine,
+            author_col: 5,
+            time_col: 5,
+            time_format: format,
+            zone: Zone::Utc,
+            theme,
+            search: None,
+            aliases,
+            emoji: crate::app::emoji::EmojiView::none(),
+            attach: crate::ui::attachment::AttachView::none(),
+            own_user: None,
+            unread_before: None,
+            unread_threads: None,
+            in_thread: false,
+            grouping: None,
+            own_id: None,
+        }
+    }
+
+    fn quote_text(m: &Message, width: u16, layout: MessageLayout) -> Vec<String> {
+        texts(&rows_with(m, width, layout, &HashMap::new(), None))
+    }
+
+    #[test]
+    fn the_quote_rows_come_above_the_body_in_both_layouts() {
+        let m = quoting("deploy at 5");
+        let two = quote_text(&m, 60, MessageLayout::TwoLine);
+        assert_eq!(two.len(), 3, "header, quote, body");
+        assert_eq!(two[1], "  \u{2502} @alice: deploy at 5");
+        assert_eq!(two[2], "  agreed");
+        let compact = quote_text(&m, 60, MessageLayout::Compact);
+        assert_eq!(
+            compact.len(),
+            2,
+            "quote row carries the header, then the body"
+        );
+        let indent = " ".repeat(5 + 1 + 5 + 2);
+        assert!(
+            compact[0].ends_with("\u{2502} @alice: deploy at 5"),
+            "{compact:?}"
+        );
+        assert_eq!(compact[1], format!("{indent}agreed"));
+    }
+
+    #[test]
+    fn a_long_quote_is_cut_after_three_rows_with_dots() {
+        let long = "word ".repeat(40);
+        let two = quote_text(&quoting(&long), 30, MessageLayout::TwoLine);
+        let quote_rows: Vec<&String> = two.iter().filter(|r| r.contains('\u{2502}')).collect();
+        assert_eq!(quote_rows.len(), 3, "{two:?}");
+        assert!(quote_rows[2].ends_with("..."), "{quote_rows:?}");
+        assert!(!quote_rows[0].ends_with("..."));
+        for row in &two {
+            assert!(row.width() <= 30, "{row:?}");
+        }
+    }
+
+    #[test]
+    fn a_message_without_a_quote_is_drawn_as_before() {
+        let plain = msg("bob", "agreed");
+        let two = quote_text(&plain, 60, MessageLayout::TwoLine);
+        assert_eq!(two.len(), 2);
+        assert!(!two.iter().any(|r| r.contains('\u{2502}')));
+    }
+
+    #[test]
+    fn the_quote_is_plain_text_and_takes_its_theme_style() {
+        let theme = Theme::default();
+        let m = quoting("evil \u{1b}[31mred\nsecond line");
+        let rows = rows_with(&m, 60, MessageLayout::TwoLine, &HashMap::new(), None);
+        let quote = &rows[1];
+        assert_eq!(quote.spans[1].style, theme.messages_quote);
+        let shown = text(quote);
+        assert!(
+            !shown.contains('\u{1b}') && !shown.contains('\n'),
+            "{shown:?}"
+        );
+        assert!(shown.contains("second line"));
+    }
+
+    #[test]
+    fn a_quoting_message_does_not_join_a_group_and_other_heights_are_unchanged() {
+        let ctx_msgs = [msg("bob", "one"), quoting("x")];
+        let format = TimeFormat::default();
+        let theme = Theme::default();
+        let aliases = HashMap::new();
+        let ctx = RowCtx {
+            grouping: Some(300),
+            ..row_ctx_for_tests(&format, &theme, &aliases)
+        };
+        assert!(!continues(
+            &ctx_msgs[1],
+            Some(&ctx_msgs[0]),
+            Some(&ctx_msgs[0]),
+            &ctx
+        ));
+        let plain_height = message_rows(&msg("bob", "one"), 60, &ctx);
+        assert_eq!(plain_height, message_rows(&ctx_msgs[0], 60, &ctx));
+    }
+
+    #[test]
+    fn a_quote_in_a_thread_pane_is_drawn_the_same_way() {
+        let m = quoting("deploy at 5");
+        let format = TimeFormat::default();
+        let theme = Theme::default();
+        let aliases = HashMap::new();
+        let ctx = RowCtx {
+            in_thread: true,
+            ..row_ctx_for_tests(&format, &theme, &aliases)
+        };
+        let rows = texts(&render_rows(&m, 60, &ctx));
+        assert_eq!(rows.len(), 3);
+        assert!(rows[1].contains("@alice: deploy at 5"));
     }
 
     #[test]
@@ -4818,6 +5011,7 @@ mod grouping_tests {
             tlm: None,
             followers: None,
             refs: None,
+            quote: None,
             attachments: Vec::new(),
         }
     }

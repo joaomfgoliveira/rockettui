@@ -68,6 +68,25 @@ pub fn submit(app: &mut App) {
             return;
         }
     };
+    // A quote needs the server's address for its link; without it nothing is sent and the draft and
+    // its quote stay as they are.
+    let quote = match app.input.quote().cloned() {
+        None => None,
+        Some(pending) => match crate::app::quote::link_for(app, &pending) {
+            Some(link) => Some(Box::new(crate::data::Quote {
+                link,
+                author: pending.author,
+                text: pending.text,
+            })),
+            None => {
+                crate::app::quote::ensure_site_url(app);
+                app.status_msg = Some(StatusMsg::Error(
+                    "The server address is not known yet, try again".into(),
+                ));
+                return;
+            }
+        },
+    };
     let body = app.input.take();
     app.local_seq += 1;
     let message = Message {
@@ -79,6 +98,7 @@ pub fn submit(app: &mut App) {
         tlm: None,
         followers: None,
         refs: None,
+        quote,
         attachments: Vec::new(),
         reactions: Vec::new(),
         id: format!("{}{}", app.id_prefix, app.local_seq),
@@ -198,7 +218,7 @@ pub fn pump(app: &mut App, room: &RoomId) {
     let effect = Effect::SendMessage {
         room: room.clone(),
         id: next.id.clone(),
-        text: SendText::new(next.body.clone()),
+        text: SendText::new(crate::app::quote::wire_text(next)),
         reconcile,
         tmid: next.tmid.clone(),
         tshow: next.tshow,
@@ -456,6 +476,7 @@ mod tests {
             tlm: None,
             followers: None,
             refs: None,
+            quote: None,
             attachments: Vec::new(),
             reactions: Vec::new(),
             id: id.to_string(),
@@ -1312,5 +1333,159 @@ mod tests {
         press(&mut app, "dd");
         assert_eq!(app.messages[&general()].len(), before - 1);
         assert!(app.effects.is_empty());
+    }
+
+    // --- message-quote: sending a quote ---
+
+    const SITE: &str = "https://chat.example";
+
+    /// `general` open with the server address known and the newest message from `bob` under the
+    /// cursor of the messages pane.
+    fn quoting_app() -> App {
+        let mut app = open_general_app();
+        app.site_url = crate::app::quote::SiteUrl::Known(SITE.to_string());
+        app.messages.insert(
+            general(),
+            vec![msg(&general(), "m-bob", "bob", i64::MAX / 4, "deploy at 5")],
+        );
+        app.msg_views.remove(&general());
+        app.focus = Focus::Messages;
+        app
+    }
+
+    #[test]
+    fn a_quote_goes_out_as_the_link_and_the_text_and_shows_at_once() {
+        let mut app = quoting_app();
+        press(&mut app, "gqagreed<CR>");
+        assert_eq!(
+            sends(&app),
+            vec![(
+                "general".to_string(),
+                "local-1".to_string(),
+                format!("[ ]({SITE}/channel/general?msg=m-bob) agreed"),
+                false
+            )]
+        );
+        let row = app.messages[&general()].last().unwrap();
+        assert_eq!(row.body, "agreed", "the row shows the typed text, no link");
+        let q = row
+            .quote
+            .as_ref()
+            .expect("the optimistic row has the quote");
+        assert_eq!((q.author.as_str(), q.text.as_str()), ("bob", "deploy at 5"));
+        assert_eq!(q.link, format!("{SITE}/channel/general?msg=m-bob"));
+        assert!(app.input.is_empty() && app.input.quote().is_none());
+    }
+
+    #[test]
+    fn the_next_message_of_the_draft_has_no_quote() {
+        let mut app = quoting_app();
+        press(&mut app, "gqone<CR>");
+        app.effects.clear();
+        answer_sent(&mut app, "local-1", 1_794_909_601);
+        press(&mut app, "two<CR>");
+        let texts: Vec<String> = sends(&app).into_iter().map(|s| s.2).collect();
+        assert_eq!(texts, vec!["two".to_string()]);
+        assert!(app.messages[&general()].last().unwrap().quote.is_none());
+    }
+
+    #[test]
+    fn without_the_server_address_nothing_is_sent_and_the_draft_is_kept() {
+        let mut app = quoting_app();
+        app.site_url = crate::app::quote::SiteUrl::NotLoaded;
+        press(&mut app, "gq");
+        assert!(
+            app.effects.contains(&Effect::LoadSiteUrl),
+            "quoting asks for the address"
+        );
+        press(&mut app, "agreed<CR>");
+        assert!(sends(&app).is_empty(), "nothing leaves");
+        assert_eq!(app.input.text(), "agreed");
+        assert!(app.input.quote().is_some());
+        assert!(matches!(app.status_msg, Some(StatusMsg::Error(_))));
+        // The address arrives: the same Enter now sends.
+        update(&mut app, Action::SiteUrlLoaded(SITE.to_string()));
+        press(&mut app, "<CR>");
+        assert_eq!(sends(&app).len(), 1);
+    }
+
+    #[test]
+    fn a_failed_address_is_asked_for_again_on_the_next_quote() {
+        let mut app = quoting_app();
+        app.site_url = crate::app::quote::SiteUrl::NotLoaded;
+        press(&mut app, "gq");
+        update(&mut app, Action::SiteUrlFailed);
+        assert_eq!(app.site_url, crate::app::quote::SiteUrl::NotLoaded);
+        app.effects.clear();
+        press(&mut app, "<Esc>gq");
+        assert!(app.effects.contains(&Effect::LoadSiteUrl));
+    }
+
+    #[test]
+    fn a_retry_carries_the_same_quote() {
+        let mut app = quoting_app();
+        press(&mut app, "gqagreed<CR>");
+        answer_failed(&mut app, "local-1");
+        press(&mut app, "<Esc>");
+        app.effects.clear();
+        press(&mut app, "r");
+        assert_eq!(
+            sends(&app),
+            vec![(
+                "general".to_string(),
+                "local-1".to_string(),
+                format!("[ ]({SITE}/channel/general?msg=m-bob) agreed"),
+                false
+            )]
+        );
+    }
+
+    #[test]
+    fn a_quote_in_a_thread_reply_goes_to_that_thread() {
+        let mut app = quoting_app();
+        app.messages.get_mut(&general()).unwrap()[0].tcount = 1;
+        press(&mut app, "gtgqyes<CR>");
+        let sent: Vec<&Effect> = app
+            .effects
+            .iter()
+            .filter(|e| matches!(e, Effect::SendMessage { .. }))
+            .collect();
+        match sent.as_slice() {
+            [Effect::SendMessage { text, tmid, .. }] => {
+                assert_eq!(tmid.as_deref(), Some("m-bob"));
+                assert_eq!(
+                    text.as_str(),
+                    format!("[ ]({SITE}/channel/general?msg=m-bob) yes")
+                );
+            }
+            other => panic!("expected one send, got {}", other.len()),
+        }
+    }
+
+    #[test]
+    fn the_link_follows_the_room_kind_and_encodes_the_name() {
+        use crate::app::quote::permalink;
+        use crate::data::RoomKind;
+        let mut room = crate::test_util::app_80x24().rooms[0].clone();
+        room.name = "dev team/ü".to_string();
+        room.kind = RoomKind::Channel;
+        room.private = false;
+        assert_eq!(
+            permalink(SITE, &room, "m 1"),
+            format!("{SITE}/channel/dev%20team%2F%C3%BC?msg=m%201")
+        );
+        room.private = true;
+        assert!(permalink(SITE, &room, "m").contains("/group/"));
+        room.kind = RoomKind::DirectMessage;
+        let direct = permalink(SITE, &room, "m");
+        assert!(direct.contains("/direct/"));
+        assert!(direct.contains(&room.id.0), "a direct room uses its id");
+    }
+
+    #[test]
+    fn the_quote_is_in_the_quit_warning_like_any_unsent_message() {
+        let mut app = quoting_app();
+        press(&mut app, "gqagreed<CR>");
+        assert_eq!(app.undelivered_count(), 1);
     }
 }

@@ -5,21 +5,21 @@ expression: out
 ┏ Rooms ━━━━━━━━━━━━━━━━━━━┓┌ Help (q to close) ───────────────────────────────┐
 ┃  Unread                  ┃│gt                 open the thread of the message │
 ┃> * #general              ┃│N                  previous match, toward newer me│
-┃  * &dev-team             ┃│gR                 reply in the thread of the mess│
-┃  * @alice                ┃│r                  retry a failed message         │
-┃  Folders                 ┃│?                  show what the selected object c│
-┃  ▾ Work (1)              ┃│gr                 show who reacted to the message│
-┃      ~design-review      ┃│:                  start a : command              │
-┃      +platform           ┃│<C-k>              switch to another room by name │
-┃  ▾ People (1)            ┃│a                  type a message (: @ # complete)│
-┃  Recent                  ┃│i                  type a message (: @ # complete)│
-┃    #random               ┃│o                  type a message (: @ # complete)│
-┃    &secrets [e2e]        ┃│gV                 watch the video of the message │
-┃    #quiet                ┃│                                                  │
+┃  * &dev-team             ┃│gq                 quote the message under the cur│
+┃  * @alice                ┃│gR                 reply in the thread of the mess│
+┃  Folders                 ┃│r                  retry a failed message         │
+┃  ▾ Work (1)              ┃│?                  show what the selected object c│
+┃      ~design-review      ┃│gr                 show who reacted to the message│
+┃      +platform           ┃│:                  start a : command              │
+┃  ▾ People (1)            ┃│<C-k>              switch to another room by name │
+┃  Recent                  ┃│a                  type a message (: @ # complete)│
+┃    #random               ┃│i                  type a message (: @ # complete)│
+┃    &secrets [e2e]        ┃│o                  type a message (: @ # complete)│
+┃    #quiet                ┃│gV                 watch the video of the message │
+┃                          ┃│                                                  │
 ┃                          ┃│Insert mode                                       │
 ┃                          ┃│<C-b>              also show the thread reply in t│
 ┃                          ┃│<C-c>              cancel, or leave the mode      │
-┃                          ┃│<Esc>              cancel, or leave the mode      │
 ┃                          ┃└──────────────────────────────────────────────────┘
 ┃                          ┃┌ Input ───────────────────────────────────────────┐
 ┃                          ┃│press i to write                                  │

@@ -535,6 +535,11 @@ const MEMBERS_PAGE: usize = 100;
 /// on the requests (`MAX_MEMBERS / MEMBERS_PAGE` at most).
 pub const MAX_MEMBERS: usize = 2_000;
 
+/// Settings asked for per page when looking for `Site_Url`, and the most pages read: the server
+/// caps a page at 100 and has a few hundred public settings.
+const SITE_URL_PAGE: usize = 100;
+const SITE_URL_MAX_PAGES: usize = 20;
+
 /// An authenticated client for one server. Cheap to clone. It is the only holder of the token.
 #[derive(Clone)]
 pub struct Client {
@@ -1026,6 +1031,46 @@ impl Client {
     pub async fn custom_emojis(&self) -> Result<Vec<crate::data::CustomEmoji>, ApiError> {
         let resp: wire::CustomEmojiResp = self.get_json("emoji-custom.list", &[]).await?;
         Ok(map::custom_emojis(resp))
+    }
+
+    /// The server's own address, the `Site_Url` setting, with `GET settings.public` as a normal user,
+    /// without a trailing slash. A quote link must start with it for the server to recognise it.
+    /// Measured on 8.9.1: the endpoint ignores a filter on `_id`, so the list is read page by page
+    /// until the setting shows up, at most `SITE_URL_MAX_PAGES` pages of `SITE_URL_PAGE`. A setting
+    /// that holds no `http(s)` address, or is not found, is `BadResponse`. Sends no text, room or
+    /// user.
+    pub async fn site_url(&self) -> Result<String, ApiError> {
+        let mut offset = 0usize;
+        for _ in 0..SITE_URL_MAX_PAGES {
+            let resp: wire::PublicSettingsResp = self
+                .get_json(
+                    "settings.public",
+                    &[
+                        ("count", SITE_URL_PAGE.to_string()),
+                        ("offset", offset.to_string()),
+                    ],
+                )
+                .await?;
+            let listed = resp.settings.len();
+            if let Some(setting) = resp.settings.into_iter().find(|s| s.id == "Site_Url") {
+                return match setting.value {
+                    Some(serde_json::Value::String(url)) => {
+                        let url = url.trim().trim_end_matches('/').to_string();
+                        if url.starts_with("http://") || url.starts_with("https://") {
+                            Ok(url)
+                        } else {
+                            Err(ApiError::BadResponse)
+                        }
+                    }
+                    _ => Err(ApiError::BadResponse),
+                };
+            }
+            offset += listed;
+            if listed == 0 || resp.total.is_some_and(|total| offset >= total) {
+                break;
+            }
+        }
+        Err(ApiError::BadResponse)
     }
 
     /// The image of the custom emoji `name`, with `GET <server>/emoji-custom/<name>.<ext>` and the
@@ -1552,6 +1597,176 @@ mod tests {
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].method.as_str(), "POST");
         assert_eq!(requests[0].url.path(), "/api/v1/chat.sendMessage");
+    }
+
+    #[tokio::test]
+    async fn a_quote_is_an_ordinary_send_with_the_link_in_front_of_the_text() {
+        let room = RoomId("r-general".to_string());
+        let text = "[ ](https://chat.example/channel/general?msg=abc) agreed";
+        for (thread, expected) in [
+            (
+                None,
+                serde_json::json!({"message": {
+                    "_id": "rt-test-1", "rid": "r-general", "msg": text
+                }}),
+            ),
+            (
+                Some(ThreadTarget {
+                    parent_id: "parent-1",
+                    also_in_channel: false,
+                }),
+                serde_json::json!({"message": {
+                    "_id": "rt-test-1", "rid": "r-general", "msg": text, "tmid": "parent-1"
+                }}),
+            ),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/api/v1/chat.sendMessage"))
+                .and(wiremock::matchers::body_json(expected))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_raw(send_answer("rt-test-1", text), "application/json"),
+                )
+                .expect(1)
+                .mount(&server)
+                .await;
+            client_for(&server)
+                .send_message(&room, "rt-test-1", text, thread)
+                .await
+                .expect("a quote is sent");
+        }
+    }
+
+    /// One page of `settings.public`: `ids` as settings with no value but `Site_Url`'s.
+    fn settings_page(ids: &[&str], site: Option<&str>, total: usize) -> String {
+        let settings: Vec<serde_json::Value> = ids
+            .iter()
+            .map(|id| match (*id, site) {
+                ("Site_Url", Some(value)) => serde_json::json!({"_id": id, "value": value}),
+                _ => serde_json::json!({"_id": id, "value": "x"}),
+            })
+            .collect();
+        serde_json::json!({"settings": settings, "total": total, "success": true}).to_string()
+    }
+
+    async fn mount_page(server: &MockServer, offset: &str, body: String) {
+        Mock::given(method("GET"))
+            .and(path("/api/v1/settings.public"))
+            .and(header("X-User-Id", USER))
+            .and(header("X-Auth-Token", TOKEN))
+            .and(wiremock::matchers::query_param("count", "100"))
+            .and(wiremock::matchers::query_param("offset", offset))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(body, "application/json"))
+            .expect(1)
+            .mount(server)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn site_url_is_found_on_a_later_page_without_a_trailing_slash() {
+        let server = MockServer::start().await;
+        mount_page(&server, "0", settings_page(&["A", "B"], None, 3)).await;
+        mount_page(
+            &server,
+            "2",
+            settings_page(&["Site_Url"], Some("https://chat.example/"), 3),
+        )
+        .await;
+        assert_eq!(
+            client_for(&server).site_url().await.as_deref(),
+            Ok("https://chat.example")
+        );
+    }
+
+    #[tokio::test]
+    async fn site_url_stops_reading_at_the_page_that_holds_it() {
+        let server = MockServer::start().await;
+        mount_page(
+            &server,
+            "0",
+            settings_page(&["Site_Url", "A"], Some("https://chat.example"), 500),
+        )
+        .await;
+        assert_eq!(
+            client_for(&server).site_url().await.as_deref(),
+            Ok("https://chat.example")
+        );
+    }
+
+    #[tokio::test]
+    async fn site_url_that_is_not_listed_is_refused_after_the_last_page() {
+        let server = MockServer::start().await;
+        mount_page(&server, "0", settings_page(&["A", "B"], None, 3)).await;
+        mount_page(&server, "2", settings_page(&["C"], None, 3)).await;
+        assert_eq!(
+            client_for(&server).site_url().await,
+            Err(ApiError::BadResponse)
+        );
+    }
+
+    #[tokio::test]
+    async fn site_url_with_no_total_stops_on_an_empty_page() {
+        let server = MockServer::start().await;
+        mount_page(
+            &server,
+            "0",
+            r#"{"settings":[{"_id":"A","value":1}]}"#.to_string(),
+        )
+        .await;
+        mount_page(
+            &server,
+            "1",
+            r#"{"settings":[{"_id":"B","value":1}]}"#.to_string(),
+        )
+        .await;
+        mount_page(&server, "2", r#"{"settings":[]}"#.to_string()).await;
+        assert_eq!(
+            client_for(&server).site_url().await,
+            Err(ApiError::BadResponse)
+        );
+    }
+
+    #[tokio::test]
+    async fn site_url_is_refused_when_its_value_is_no_address() {
+        for value in [
+            r#""""#,
+            "42",
+            "null",
+            r#""javascript:alert(1)""#,
+            r#""ftp://chat.example""#,
+        ] {
+            let server = MockServer::start().await;
+            let body =
+                format!(r#"{{"settings":[{{"_id":"Site_Url","value":{value}}}],"total":1}}"#);
+            mount_page(&server, "0", body).await;
+            assert_eq!(
+                client_for(&server).site_url().await,
+                Err(ApiError::BadResponse),
+                "{value}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn site_url_errors_leave_it_unknown() {
+        for (status, want) in [
+            (401, ApiError::Unauthorized),
+            (403, ApiError::Forbidden),
+            (503, ApiError::Server(503)),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/api/v1/settings.public"))
+                .respond_with(ResponseTemplate::new(status).set_body_raw("{}", "application/json"))
+                .mount(&server)
+                .await;
+            assert_eq!(
+                client_for(&server).site_url().await,
+                Err(want),
+                "status {status}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -3129,6 +3344,7 @@ mod tests {
                 tlm: None,
                 followers: None,
                 refs: None,
+                quote: None,
                 attachments: Vec::new(),
                 reactions: Vec::new(),
                 id: "m1".to_string(),
@@ -3529,6 +3745,7 @@ mod tests {
                 tlm: None,
                 followers: None,
                 refs: None,
+                quote: None,
                 attachments: Vec::new(),
                 reactions: Vec::new(),
                 id: "m".to_string(),

@@ -9,13 +9,13 @@ expression: out
 │  * @alice                │┃                                                  ┃
 │  Folders                 │┃                                                  ┃
 │  ▾ Work (1)              │┃                                                  ┃
-│      ~design-review      │┃                                                  ┃
-│      +platform           │┌ ? ───────────────────────────────────────────────┐
-│  ▾ People (1)            ││Message                                           │
-│  Recent                  ││gt  open the thread                               │
-│    #random               ││gf  follow or unfollow the thread                 │
-│    &secrets [e2e]        ││gT  list this room's threads                      │
-│    #quiet                ││gR  reply in its thread                           │
+│      ~design-review      │┌ ? ───────────────────────────────────────────────┐
+│      +platform           ││Message                                           │
+│  ▾ People (1)            ││gt  open the thread                               │
+│  Recent                  ││gf  follow or unfollow the thread                 │
+│    #random               ││gT  list this room's threads                      │
+│    &secrets [e2e]        ││gR  reply in its thread                           │
+│    #quiet                ││gq  quote it in your next message                 │
 │                          ││+   add or remove your reaction                   │
 │                          ││gg  jump to the oldest message                    │
 │                          ││G   jump to the newest message                    │

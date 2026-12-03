@@ -10,12 +10,12 @@ expression: "render_to_string(&app, 80, 24)"
 │  Folders                 │┃                                                  ┃
 │  ▾ Work (1)              │┃                                                  ┃
 │      ~design-review      │┃                                                  ┃
-│      +platform           │┃                                                  ┃
-│  ▾ People (1)            │┌ ? ───────────────────────────────────────────────┐
-│  Recent                  ││Your message                                      │
-│    #random               ││e   edit the message                              │
-│    &secrets [e2e]        ││dd  delete the message                            │
-│    #quiet                ││gR  reply in its thread                           │
+│      +platform           │┌ ? ───────────────────────────────────────────────┐
+│  ▾ People (1)            ││Your message                                      │
+│  Recent                  ││e   edit the message                              │
+│    #random               ││dd  delete the message                            │
+│    &secrets [e2e]        ││gR  reply in its thread                           │
+│    #quiet                ││gq  quote it in your next message                 │
 │                          ││+   add or remove your reaction                   │
 │                          ││gg  jump to the oldest message                    │
 │                          ││G   jump to the newest message                    │

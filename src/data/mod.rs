@@ -269,6 +269,33 @@ pub struct Message {
     /// The files and attachments of the message, in the order the server lists them; empty when
     /// there are none. Private: names and paths are never drawn raw, logged or formatted.
     pub attachments: Vec<Attachment>,
+    /// The message this one quotes (`message-quote`): the author, the text and the link the server
+    /// keeps for it. Private: quoted content is never logged or formatted.
+    pub quote: Option<Box<Quote>>,
+}
+
+/// The message another message quotes: what the server reports as a quote attachment
+/// (`message_link`, `author_name`, `text`). Every field is untrusted text: sanitize before drawing.
+#[derive(Clone, PartialEq)]
+pub struct Quote {
+    /// The permalink of the quoted message, the same one the server keeps at the start of the
+    /// text of the quoting message.
+    pub link: String,
+    /// The username of the quoted author.
+    pub author: String,
+    /// The quoted text.
+    pub text: String,
+}
+
+/// Redacting `Debug`: lengths only. No link, author or text is printed.
+impl std::fmt::Debug for Quote {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Quote")
+            .field("link_len", &self.link.len())
+            .field("author_len", &self.author.len())
+            .field("text_len", &self.text.len())
+            .finish()
+    }
 }
 
 /// What kind of file an attachment is, from its media type.
@@ -410,6 +437,7 @@ impl std::fmt::Debug for Message {
             .field("reactions", &self.reactions.len())
             .field("refs", &self.refs)
             .field("attachments", &self.attachments.len())
+            .field("quote", &self.quote)
             .finish()
     }
 }
@@ -476,6 +504,7 @@ mod tests {
             tlm: None,
             followers: None,
             refs: None,
+            quote: None,
             attachments: Vec::new(),
             reactions: vec![Reaction {
                 name: "SENTINEL-REACTION-5c1e".to_string(),
@@ -528,6 +557,7 @@ mod tests {
             tlm: None,
             followers: None,
             refs: None,
+            quote: None,
             attachments: Vec::new(),
             reactions: Vec::new(),
             id: "general-000".to_string(),

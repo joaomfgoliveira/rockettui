@@ -108,6 +108,7 @@ fn message_in_state(send: SendState) -> Message {
         tlm: None,
         followers: None,
         refs: None,
+        quote: None,
         attachments: Vec::new(),
         reactions: Vec::new(),
         id: "m1".to_string(),
@@ -557,6 +558,10 @@ fn sentinel_sweep() {
         // Nor does the program's name or a path of the cache.
         assert!(!shown.contains("/file-upload"), "{label}: {shown}");
     }
+    no_sentinel(
+        "Action::SiteUrlLoaded",
+        &format!("{:?}", Action::SiteUrlLoaded(BODY.to_string())),
+    );
     no_sentinel(
         "Action::CustomEmojisFailed",
         &format!("{:?}", Action::CustomEmojisFailed),

@@ -7,8 +7,8 @@ use crate::app::emoji::EmojiView;
 use crate::app::input_buf::InputBuffer;
 use crate::app::{
     App, ConnState, Focus, LOCAL_AUTHOR, MAX_CMDLINE, Mode, attachments, channels, command, edit,
-    emoji, follow, help, history, image_view, jump, links, mention, open, react, reactions, read,
-    realtime, results, search, send, sidebar, switcher, thread, thread_list, video,
+    emoji, follow, help, history, image_view, jump, links, mention, open, quote, react, reactions,
+    read, realtime, results, search, send, sidebar, switcher, thread, thread_list, video,
 };
 use crate::input::key::normalize;
 use crate::input::matcher::{MAX_COUNT, Outcome};
@@ -261,6 +261,8 @@ fn reduce(app: &mut App, action: Action) {
         Action::ReactFailed { error } => react::on_react_failed(app, error),
         Action::CustomEmojisLoaded(list) => emoji::on_loaded(app, list),
         Action::CustomEmojisFailed => emoji::on_failed(app),
+        Action::SiteUrlLoaded(url) => quote::on_site_url(app, Some(url)),
+        Action::SiteUrlFailed => quote::on_site_url(app, None),
         Action::RecentsLoaded(loaded) => app.emoji_recents.merge_loaded(loaded),
         Action::EmojiImageReady { emoji, image } => emoji::on_image_ready(app, emoji, image),
         Action::EmojiImageFailed(emoji) => emoji::on_image_failed(app, emoji),
@@ -462,6 +464,8 @@ fn reduce(app: &mut App, action: Action) {
             result,
         } => thread_list::on_parent(app, &room, &parent_id, result),
         Action::ReplyInThread => thread::start_reply(app),
+        Action::QuoteMessage => quote::start(app),
+        Action::CancelQuote => quote::cancel(app),
         Action::ToggleReplyToChannel => thread::toggle_also_in_channel(app),
         Action::CloseThread => thread::close(app),
         Action::ReactMessage => react::open(app),
@@ -1252,6 +1256,7 @@ mod tests {
             tlm: None,
             followers: None,
             refs: None,
+            quote: None,
             attachments: Vec::new(),
             reactions: Vec::new(),
             id: id.to_string(),

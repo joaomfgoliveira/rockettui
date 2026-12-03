@@ -20,6 +20,7 @@ pub mod links;
 pub mod mention;
 pub mod messages;
 pub mod open;
+pub mod quote;
 pub mod react;
 pub mod reactions;
 pub mod read;
@@ -247,6 +248,9 @@ pub struct App {
     /// The server's custom emojis (`app::emoji`): requested when the rooms have loaded and kept for
     /// the session. Read by the reaction picker, message text and the reaction row.
     pub custom_emojis: emoji::CustomEmojis,
+    /// The server's own address (`Site_Url`), the start of every quote link; asked for the first
+    /// time the user quotes. See `app::quote`.
+    pub site_url: quote::SiteUrl,
     /// Whether the terminal can show images (decided once at startup).
     pub graphics: emoji::Graphics,
     /// Milliseconds since the program started, set by the run loop before each draw: it picks the
@@ -369,6 +373,7 @@ impl App {
             channel_picker: None,
             link_picker: None,
             custom_emojis: emoji::CustomEmojis::default(),
+            site_url: quote::SiteUrl::default(),
             graphics: emoji::Graphics::default(),
             images: emoji::Images::default(),
             attachment_images: attachments::AttachmentImages::default(),
@@ -680,7 +685,7 @@ impl App {
             match self.current_room.clone() {
                 Some(old) => {
                     let live = std::mem::take(&mut self.input);
-                    if !live.is_empty() {
+                    if !live.is_blank() {
                         self.drafts.insert(DraftKey::room(old), live);
                     }
                     self.input = self
@@ -969,6 +974,7 @@ mod tests {
                     tlm: None,
                     followers: None,
                     refs: None,
+                    quote: None,
                     attachments: Vec::new(),
                     reactions: Vec::new(),
                     id: format!("u-{n}"),
