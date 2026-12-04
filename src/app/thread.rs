@@ -670,6 +670,7 @@ mod tests {
             followers: None,
             refs: None,
             quote: None,
+            previews: Vec::new(),
             attachments: Vec::new(),
         }
     }
@@ -681,6 +682,7 @@ mod tests {
             followers: None,
             refs: None,
             quote: None,
+            previews: Vec::new(),
             attachments: Vec::new(),
             ..msg(id, ts)
         }
@@ -1116,6 +1118,7 @@ mod tests {
                 followers: None,
                 refs: None,
                 quote: None,
+                previews: Vec::new(),
                 attachments: Vec::new(),
                 ..parent("p", 110, 3)
             },

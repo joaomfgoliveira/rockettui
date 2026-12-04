@@ -6,9 +6,9 @@
 use crate::api::wire::{ApiDate, WireMsg, WirePrefs, WireRoom, WireSub};
 use crate::api::{HistoryPage, SearchHits, THREAD_ROW_TEXT_CHARS, ThreadRow};
 use crate::data::{
-    Attachment, AttachmentKind, CustomEmoji, Folder, FolderId, Message, MessageKind, NotifyLevel,
-    NotifyPrefs, Quote, Reaction, Refs, Room, RoomId, RoomInfo, RoomKind, SendState, ThreadUnread,
-    Unread,
+    Attachment, AttachmentKind, CustomEmoji, Folder, FolderId, LinkPreview, Message, MessageKind,
+    NotifyLevel, NotifyPrefs, Quote, Reaction, Refs, Room, RoomId, RoomInfo, RoomKind, SendState,
+    ThreadUnread, Unread,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -271,6 +271,11 @@ pub fn message(room: &RoomId, msg: WireMsg) -> Message {
         _ => None,
     };
     let refs = refs(msg.mentions.as_ref(), msg.channels.as_ref());
+    let previews = if kind == MessageKind::Normal && msg.t.is_none() {
+        previews(msg.urls.as_ref())
+    } else {
+        Vec::new()
+    };
     Message {
         id: msg.id,
         room_id: room.clone(),
@@ -290,7 +295,56 @@ pub fn message(room: &RoomId, msg: WireMsg) -> Message {
         refs,
         attachments,
         quote,
+        previews,
     }
+}
+
+/// Most previews kept for one message: more than the pane draws, so it can say how many it left out.
+const MAX_PREVIEWS: usize = 10;
+/// Longest title and description kept, in characters; the rest is dropped here so a huge page text
+/// is never held.
+const MAX_PREVIEW_TITLE: usize = 200;
+const MAX_PREVIEW_DESCRIPTION: usize = 500;
+
+/// The link previews of one wire message: the `urls` entries that have a `url` and a title or a
+/// description in their `meta`, in the server's order. The title is the first of `ogTitle`,
+/// `twitterTitle`, `oembedTitle` (what a site such as YouTube gives) and `pageTitle`; the
+/// description is the first of `ogDescription`, `twitterDescription` and `description`. Images,
+/// headers and anything that is not a string are ignored, and an entry that does not fit is
+/// skipped. No URL is requested.
+fn previews(urls: Option<&serde_json::Value>) -> Vec<LinkPreview> {
+    let Some(serde_json::Value::Array(entries)) = urls else {
+        return Vec::new();
+    };
+    let text = |meta: &serde_json::Value, key: &str, max: usize| -> Option<String> {
+        let s = meta.get(key)?.as_str()?.trim();
+        (!s.is_empty()).then(|| s.chars().take(max).collect())
+    };
+    entries
+        .iter()
+        .filter_map(|entry| {
+            let url = entry.get("url")?.as_str()?.trim();
+            let meta = entry.get("meta")?;
+            let first = |keys: &[&str], max: usize| keys.iter().find_map(|k| text(meta, k, max));
+            let title = first(
+                &["ogTitle", "twitterTitle", "oembedTitle", "pageTitle"],
+                MAX_PREVIEW_TITLE,
+            );
+            let description = first(
+                &["ogDescription", "twitterDescription", "description"],
+                MAX_PREVIEW_DESCRIPTION,
+            );
+            if url.is_empty() || (title.is_none() && description.is_none()) {
+                return None;
+            }
+            Some(LinkPreview {
+                url: url.to_string(),
+                title,
+                description,
+            })
+        })
+        .take(MAX_PREVIEWS)
+        .collect()
 }
 
 /// The quote of one wire message: its first attachment that has a link, an author and a text, all
@@ -1925,6 +1979,108 @@ mod tests {
         ] {
             assert!(!fetchable_path(bad), "{bad:?}");
         }
+    }
+
+    fn with_urls(urls: &str) -> Message {
+        one(&format!(
+            "{{\"_id\":\"u1\",\"msg\":\"x\",\"urls\":{urls},\"ts\":\"2026-11-16T10:00:00.000Z\",\"u\":{{\"username\":\"bob\"}}}}"
+        ))
+    }
+
+    #[test]
+    fn previews_take_title_and_description_from_meta() {
+        let m = with_urls(
+            r#"[{"url":"https://example.com/a","meta":{"ogTitle":"T","pageTitle":"P","ogDescription":"D","ogImage":"https://x/i.png"},"headers":{"contentType":"text/html"}}]"#,
+        );
+        assert_eq!(m.previews.len(), 1);
+        let p = &m.previews[0];
+        assert_eq!(p.url, "https://example.com/a");
+        assert_eq!(p.title.as_deref(), Some("T"), "ogTitle wins");
+        assert_eq!(p.description.as_deref(), Some("D"));
+    }
+
+    #[test]
+    fn previews_fall_back_to_the_page_title() {
+        let m = with_urls(r#"[{"url":"https://example.com","meta":{"pageTitle":"P"}}]"#);
+        assert_eq!(m.previews[0].title.as_deref(), Some("P"));
+        assert_eq!(m.previews[0].description, None);
+    }
+
+    #[test]
+    fn previews_use_the_other_title_and_description_keys_a_site_gives() {
+        // YouTube: only oEmbed data.
+        let m = with_urls(
+            r#"[{"url":"https://www.youtube.com/shorts/x","meta":{"oembedTitle":"A Short","oembedAuthorName":"someone"}}]"#,
+        );
+        assert_eq!(m.previews[0].title.as_deref(), Some("A Short"));
+        // A page with a title and a plain description.
+        let m = with_urls(
+            r#"[{"url":"https://a.example","meta":{"pageTitle":"P","description":"plain"}}]"#,
+        );
+        assert_eq!(m.previews[0].title.as_deref(), Some("P"));
+        assert_eq!(m.previews[0].description.as_deref(), Some("plain"));
+        // The order of preference.
+        let m = with_urls(
+            r#"[{"url":"https://a.example","meta":{"pageTitle":"P","oembedTitle":"O","twitterTitle":"W","ogTitle":"G","description":"d","twitterDescription":"t","ogDescription":"g"}}]"#,
+        );
+        assert_eq!(m.previews[0].title.as_deref(), Some("G"));
+        assert_eq!(m.previews[0].description.as_deref(), Some("g"));
+        let m = with_urls(
+            r#"[{"url":"https://a.example","meta":{"pageTitle":"P","oembedTitle":"O","twitterTitle":"W","description":"d","twitterDescription":"t"}}]"#,
+        );
+        assert_eq!(m.previews[0].title.as_deref(), Some("W"));
+        assert_eq!(m.previews[0].description.as_deref(), Some("t"));
+        // Only keys that are not text give nothing.
+        let m = with_urls(
+            r#"[{"url":"https://a.example","meta":{"appleMobileWebAppTitle":"x","twitterCard":"summary"}}]"#,
+        );
+        assert!(m.previews.is_empty());
+    }
+
+    #[test]
+    fn previews_skip_entries_without_text_or_url() {
+        let m = with_urls(
+            r#"[{"url":"https://a.example","meta":{}},{"url":"https://b.example"},{"meta":{"ogTitle":"T"}},{"url":"https://c.example","meta":{"ogTitle":"  "}},{"url":"https://d.example","meta":{"ogTitle":5}},"junk"]"#,
+        );
+        assert!(m.previews.is_empty(), "{:?}", m.previews.len());
+    }
+
+    #[test]
+    fn previews_are_empty_for_no_urls() {
+        assert!(with_urls("[]").previews.is_empty());
+        assert!(with_urls("null").previews.is_empty());
+        assert!(with_urls(r#""text""#).previews.is_empty());
+        let none =
+            one(r#"{"_id":"n","msg":"x","ts":"2026-11-16T10:00:00.000Z","u":{"username":"bob"}}"#);
+        assert!(none.previews.is_empty(), "an absent urls key");
+    }
+
+    #[test]
+    fn previews_cut_long_text_and_keep_ten() {
+        let long_title = "t".repeat(5000);
+        let long_desc = "d".repeat(5000);
+        let mut entries = vec![format!(
+            r#"{{"url":"https://a.example","meta":{{"ogTitle":"{long_title}","ogDescription":"{long_desc}"}}}}"#
+        )];
+        entries.extend(
+            (0..11)
+                .map(|i| format!(r#"{{"url":"https://h{i}.example","meta":{{"ogTitle":"t"}}}}"#)),
+        );
+        let m = with_urls(&format!("[{}]", entries.join(",")));
+        assert_eq!(m.previews.len(), 10);
+        assert_eq!(m.previews[0].title.as_ref().unwrap().chars().count(), 200);
+        assert_eq!(
+            m.previews[0].description.as_ref().unwrap().chars().count(),
+            500
+        );
+    }
+
+    #[test]
+    fn a_system_message_has_no_previews() {
+        let m = one(
+            r#"{"_id":"s","t":"uj","msg":"x","urls":[{"url":"https://a.example","meta":{"ogTitle":"T"}}],"ts":"2026-11-16T10:00:00.000Z","u":{"username":"bob"}}"#,
+        );
+        assert!(m.previews.is_empty());
     }
 
     #[test]

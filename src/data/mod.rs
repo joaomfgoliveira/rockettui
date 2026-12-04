@@ -329,6 +329,28 @@ pub struct Message {
     /// The message this one quotes (`message-quote`): the author, the text and the link the server
     /// keeps for it. Private: quoted content is never logged or formatted.
     pub quote: Option<Box<Quote>>,
+    /// The title and description the server fetched for the links of the message
+    /// (`link-preview`), in the order the server lists them; empty when there are none. Private:
+    /// untrusted page text, never logged or formatted.
+    pub previews: Vec<LinkPreview>,
+}
+
+/// What the server knows about one link of a message: its target and the text of its page. Every
+/// field is untrusted: sanitize before drawing. Built only from server metadata, never fetched.
+#[derive(Clone, PartialEq)]
+pub struct LinkPreview {
+    pub url: String,
+    /// The Open Graph title, else the page title.
+    pub title: Option<String>,
+    /// The Open Graph description.
+    pub description: Option<String>,
+}
+
+/// Redacting `Debug`: nothing of the link or its text is printed.
+impl std::fmt::Debug for LinkPreview {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LinkPreview").finish_non_exhaustive()
+    }
 }
 
 /// The message another message quotes: what the server reports as a quote attachment
@@ -495,6 +517,7 @@ impl std::fmt::Debug for Message {
             .field("refs", &self.refs)
             .field("attachments", &self.attachments.len())
             .field("quote", &self.quote)
+            .field("previews", &self.previews.len())
             .finish()
     }
 }
@@ -551,6 +574,24 @@ mod tests {
     }
 
     #[test]
+    fn debug_shows_only_the_number_of_previews() {
+        let mut message = crate::test_util::sample_message("m1");
+        message.previews = vec![LinkPreview {
+            url: "https://SENTINEL-URL.example/x".to_string(),
+            title: Some("SENTINEL-TITLE".to_string()),
+            description: Some("SENTINEL-DESC".to_string()),
+        }];
+        for shown in [
+            format!("{message:?}"),
+            format!("{message:#?}"),
+            format!("{:?}", message.previews[0]),
+        ] {
+            assert!(!shown.contains("SENTINEL"), "{shown}");
+        }
+        assert!(format!("{message:?}").contains("previews: 1"));
+    }
+
+    #[test]
     fn debug_shows_only_the_number_of_reactions() {
         let message = Message {
             edited: false,
@@ -562,6 +603,7 @@ mod tests {
             followers: None,
             refs: None,
             quote: None,
+            previews: Vec::new(),
             attachments: Vec::new(),
             reactions: vec![Reaction {
                 name: "SENTINEL-REACTION-5c1e".to_string(),
@@ -586,12 +628,7 @@ mod tests {
 
     #[test]
     fn debug_shows_only_the_number_of_mentions_and_channels() {
-        let mut message = crate::test_util::app_80x24()
-            .messages
-            .values()
-            .next()
-            .unwrap()[0]
-            .clone();
+        let mut message = crate::test_util::sample_message("m1");
         message.refs = Some(Refs {
             mentions: vec!["SENTINEL-MENTION-6d2f".to_string()],
             channels: vec!["SENTINEL-CHANNEL-81ac".to_string(), "b".to_string()],
@@ -615,6 +652,7 @@ mod tests {
             followers: None,
             refs: None,
             quote: None,
+            previews: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
             id: "general-000".to_string(),

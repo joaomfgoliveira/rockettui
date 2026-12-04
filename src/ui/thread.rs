@@ -131,6 +131,7 @@ mod tests {
             followers: None,
             refs: None,
             quote: None,
+            previews: Vec::new(),
             attachments: Vec::new(),
         }
     }
@@ -150,6 +151,7 @@ mod tests {
                     followers: None,
                     refs: None,
                     quote: None,
+                    previews: Vec::new(),
                     attachments: Vec::new(),
                     ..msg("1", 60, "alice", "deploy plan: who takes the rollback?")
                 },
@@ -182,6 +184,30 @@ mod tests {
             },
         );
         app
+    }
+
+    #[test]
+    fn a_link_preview_is_drawn_under_a_thread_reply() {
+        let mut app = app_with_thread(160, 24);
+        let reply = app
+            .thread
+            .as_mut()
+            .expect("thread")
+            .messages
+            .iter_mut()
+            .find(|m| m.id == "2")
+            .expect("reply");
+        reply.body = "see https://example.com/post/1".to_string();
+        reply.previews = vec![crate::data::LinkPreview {
+            url: "https://example.com/post/1".to_string(),
+            title: Some("Thread Preview Title".to_string()),
+            description: None,
+        }];
+        let screen = crate::test_util::render_to_string(&app, 160, 24);
+        assert!(
+            screen.contains("> Thread Preview Title - example.com"),
+            "{screen}"
+        );
     }
 
     #[test]
