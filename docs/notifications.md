@@ -32,7 +32,9 @@ when_focused = false
   - `"full"`: the message text. It goes to your desktop's notification daemon, which may show it on
     screen and keep it in a history, so it is opt-in.
 - `when_focused`: `true` also notifies for the room you have open while the terminal has focus.
-  Without focus reports from the terminal the terminal counts as not focused.
+  The terminal counts as focused from the start, until it reports that it lost focus. A terminal
+  that sends no focus reports (some multiplexer setups) therefore always counts as focused: set
+  this to `true` if you want the open room to notify while you are away.
 
 ## What stays silent
 

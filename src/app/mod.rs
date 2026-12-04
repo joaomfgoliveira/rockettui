@@ -221,8 +221,9 @@ pub struct App {
     pub own_user_id: Option<String>,
     /// True from a follow or unfollow request until its answer, so a second press waits.
     pub follow_pending: bool,
-    /// Whether the terminal has focus. False until the terminal says so, so a terminal that cannot
-    /// report focus never silences a notification (`app::notify`).
+    /// Whether the terminal has focus. True from the start: a terminal sends a focus event only
+    /// when focus changes, never at launch, so the app assumes the user is looking until a
+    /// `FocusLost` says otherwise (`app::notify`).
     pub focused: bool,
     /// When each room last raised a desktop notification, for the per-room throttle.
     pub notified_at: HashMap<RoomId, std::time::Instant>,
@@ -375,7 +376,7 @@ impl App {
             own_username: None,
             own_user_id: None,
             follow_pending: false,
-            focused: false,
+            focused: true,
             notified_at: HashMap::new(),
             notify_failed: false,
             status_msg: None,

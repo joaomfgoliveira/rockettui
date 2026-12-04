@@ -429,7 +429,9 @@ mod tests {
         let mut app = all();
         app.current_room = Some(RoomId("dm".to_string()));
         let m = message("dm", "alice", "hi");
-        assert!(kind_for(&app, &m).is_some(), "no focus report: unfocused");
+        assert!(kind_for(&app, &m).is_none(), "no focus report: focused");
+        app.focused = false;
+        assert!(kind_for(&app, &m).is_some());
         app.focused = true;
         assert!(kind_for(&app, &m).is_none());
         // Another room still notifies while focused.
@@ -439,6 +441,16 @@ mod tests {
         app.focused = false;
         app.settings.notifications.when_focused = false;
         assert!(kind_for(&app, &m).is_some());
+    }
+
+    #[test]
+    fn a_fresh_app_is_silent_for_the_open_room() {
+        // A terminal sends no focus event at launch: the app must already assume focus.
+        let mut app = all();
+        assert!(app.focused);
+        app.current_room = Some(RoomId("dm".to_string()));
+        let mention = message("dm", "alice", "hi @me");
+        assert!(kind_for(&app, &mention).is_none());
     }
 
     #[test]
@@ -553,6 +565,19 @@ mod tests {
         assert!(app.focused);
         update(&mut app, Action::Focus(false));
         assert!(!app.focused);
+    }
+
+    #[test]
+    fn regained_focus_silences_the_open_room_again() {
+        use crate::action::Action;
+        use crate::app::update::update;
+        let mut app = all();
+        app.current_room = Some(RoomId("dm".to_string()));
+        let mention = message("dm", "alice", "hi @me");
+        update(&mut app, Action::Focus(false));
+        assert!(kind_for(&app, &mention).is_some());
+        update(&mut app, Action::Focus(true));
+        assert!(kind_for(&app, &mention).is_none());
     }
 
     #[test]
