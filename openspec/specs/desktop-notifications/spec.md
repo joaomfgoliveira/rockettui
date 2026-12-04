@@ -60,7 +60,7 @@ A message of kind `channel` or `thread` SHALL NOT raise a notification in a room
 - **THEN** one notification is raised
 
 ### Requirement: Messages the user already sees are silent
-A message SHALL NOT raise a notification when the user wrote it, or when it arrives in the open room while the terminal has focus, unless `when_focused` is `true`. When the terminal cannot report focus, it SHALL be treated as unfocused.
+A message SHALL NOT raise a notification when the user wrote it, or when it arrives in the open room while the terminal has focus, unless `when_focused` is `true`. The terminal SHALL be assumed to have focus from the start, until it reports that it lost it. A terminal that never reports focus is therefore treated as focused.
 
 #### Scenario: Own message
 - **WHEN** a message written by the user arrives through the stream
@@ -77,6 +77,14 @@ A message SHALL NOT raise a notification when the user wrote it, or when it arri
 #### Scenario: Focus override
 - **WHEN** `when_focused = true` and a mention arrives in the open room while the terminal has focus
 - **THEN** one notification is raised
+
+#### Scenario: Just started
+- **WHEN** the app has just started, the terminal has reported no focus event, and a mention arrives in the open room
+- **THEN** no notification is raised
+
+#### Scenario: Focus regained
+- **WHEN** the terminal lost focus, then regained it, and a mention arrives in the open room
+- **THEN** no notification is raised
 
 ### Requirement: Updates of a message are silent
 Only a message seen for the first time SHALL raise a notification. A live update of a message that already arrived (an edit, a reaction, a new reply count on a thread parent, or a second delivery of a message the room holds) SHALL raise nothing.
