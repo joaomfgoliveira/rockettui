@@ -76,7 +76,7 @@ pub fn decide(app: &App, message: &Message, now: Instant) -> Option<Notice> {
         return None;
     }
     let room = app.rooms.iter().find(|r| r.id == message.room_id)?;
-    let kind = kind_of(app, room, message, own);
+    let kind = kind_of(app, room, message, own)?;
     if !settings.events.contains(kind) {
         return None;
     }
@@ -104,21 +104,22 @@ fn is_update(app: &App, message: &Message) -> bool {
         || super::messages::holds(app, &message.room_id, &message.id)
 }
 
-/// The one kind of a message: the most specific one it fits.
-fn kind_of(app: &App, room: &Room, message: &Message, own: Option<&str>) -> NotifyKind {
+/// The one kind of a message: the most specific it fits. `None` for a reply in a thread the user
+/// does not follow that does not name the user: it is not for them.
+fn kind_of(app: &App, room: &Room, message: &Message, own: Option<&str>) -> Option<NotifyKind> {
     if own.is_some_and(|name| names_user(message, name)) {
-        return NotifyKind::Mention;
+        return Some(NotifyKind::Mention);
     }
     if names_user(message, "all") || names_user(message, "here") {
-        return NotifyKind::GroupMention;
+        return Some(NotifyKind::GroupMention);
     }
-    if followed_reply(app, &room.id, room, message) {
-        return NotifyKind::Thread;
+    if message.tmid.is_some() {
+        return followed_reply(app, &room.id, room, message).then_some(NotifyKind::Thread);
     }
     if room.kind == RoomKind::DirectMessage {
-        return NotifyKind::Direct;
+        return Some(NotifyKind::Direct);
     }
-    NotifyKind::Channel
+    Some(NotifyKind::Channel)
 }
 
 /// Whether the message mentions `name`: by the server's list when it sent one, else by looking for
@@ -374,7 +375,15 @@ mod tests {
         let mut app = all();
         let mut reply = message("chan", "alice", "in the thread");
         reply.tmid = Some("p1".to_string());
-        assert_eq!(kind_for(&app, &reply), Some(NotifyKind::Channel));
+        // A thread the user does not follow is silent, in a channel and in a DM alike.
+        assert_eq!(kind_for(&app, &reply), None);
+        let mut dm_reply = message("dm", "alice", "in the thread");
+        dm_reply.tmid = Some("p2".to_string());
+        assert_eq!(kind_for(&app, &dm_reply), None);
+        // Unless it names the user.
+        let mut named = message("chan", "alice", "@me in the thread");
+        named.tmid = Some("p1".to_string());
+        assert_eq!(kind_for(&app, &named), Some(NotifyKind::Mention));
         app.rooms[0].threads.unread.insert("p1".to_string());
         assert_eq!(kind_for(&app, &reply), Some(NotifyKind::Thread));
         // A muted room silences a thread reply too.
