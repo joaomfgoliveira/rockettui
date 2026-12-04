@@ -129,6 +129,8 @@ pub struct RowCtx<'a> {
     /// header (`continues`); `None` draws every message with its own. Set only for the room pane
     /// in the two-line layout and for the thread pane.
     pub grouping: Option<u32>,
+    /// How the previews of a message's links are drawn (`link_preview` of config.toml).
+    pub link_preview: crate::config::settings::LinkPreviewMode,
 }
 
 /// Display width of the widest formatted time among `msgs`, or 0 for an empty slice. Compact pads
@@ -395,6 +397,8 @@ fn body_rows(
         &ctx.attach,
         ctx.theme.messages_notice,
     ));
+    // The link previews come after the attachments and before the reactions.
+    rows.extend(crate::ui::link_preview::rows(msg, width, ctx));
     rows.extend(reaction_rows(msg, width, ctx));
     rows.extend(thread_rows(msg, width, ctx));
     rows
@@ -1313,6 +1317,7 @@ mod tests {
             followers: None,
             refs: None,
             quote: None,
+            previews: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
             id: "m-0".to_string(),
@@ -1350,6 +1355,7 @@ mod tests {
             unread_threads: None,
             in_thread: false,
             grouping: None,
+            link_preview: crate::config::settings::LinkPreviewMode::default(),
             own_id: None,
         };
         render_rows(m, width, &ctx)
@@ -1379,6 +1385,7 @@ mod tests {
             unread_threads: None,
             in_thread: false,
             grouping: None,
+            link_preview: crate::config::settings::LinkPreviewMode::default(),
             own_id: None,
         };
         render_rows(m, width, &ctx)
@@ -1445,6 +1452,7 @@ mod tests {
             unread_threads: None,
             in_thread: false,
             grouping: None,
+            link_preview: crate::config::settings::LinkPreviewMode::default(),
             own_id: None,
         };
         let bodies: Vec<usize> = msgs
@@ -1482,6 +1490,7 @@ mod tests {
             unread_threads: None,
             in_thread: false,
             grouping: None,
+            link_preview: crate::config::settings::LinkPreviewMode::default(),
             own_id: None,
         };
         let rows = render_rows(&m, 60, &ctx);
@@ -1892,6 +1901,7 @@ mod tests {
             unread_threads: None,
             in_thread: false,
             grouping: None,
+            link_preview: crate::config::settings::LinkPreviewMode::default(),
             own_id: None,
         };
         let sent = render_rows(&msg("alice", "hello there"), 60, &ctx);
@@ -1938,6 +1948,7 @@ mod tests {
                 unread_threads: None,
                 in_thread: false,
                 grouping: None,
+                link_preview: crate::config::settings::LinkPreviewMode::default(),
                 own_id: None,
             };
             for state in [
@@ -1980,6 +1991,7 @@ mod tests {
                     unread_threads: None,
                     in_thread: false,
                     grouping: None,
+                    link_preview: crate::config::settings::LinkPreviewMode::default(),
                     own_id: None,
                 };
                 let m = with_state(state, "alice", "hello there");
@@ -2046,6 +2058,7 @@ mod tests {
             followers: None,
             refs: None,
             quote: None,
+            previews: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
             ..msg(author, body)
@@ -2116,6 +2129,7 @@ mod tests {
             unread_threads: None,
             in_thread: false,
             grouping: None,
+            link_preview: crate::config::settings::LinkPreviewMode::default(),
             own_id: None,
         };
         assert_eq!(message_rows(&m, 40, &ctx), 2);
@@ -2157,6 +2171,7 @@ mod tests {
             followers: None,
             refs: None,
             quote: None,
+            previews: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
             ..deleted("alice")
@@ -2214,6 +2229,7 @@ mod tests {
             followers: None,
             refs: None,
             quote: None,
+            previews: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
             id: format!("m{ts}"),
@@ -2245,6 +2261,7 @@ mod tests {
             unread_threads: None,
             in_thread: false,
             grouping: None,
+            link_preview: crate::config::settings::LinkPreviewMode::default(),
             own_id: None,
         };
         divider_row(msg, prev, width, &ctx)
@@ -2501,6 +2518,7 @@ mod tests {
             unread_threads: None,
             in_thread: false,
             grouping: None,
+            link_preview: crate::config::settings::LinkPreviewMode::default(),
             own_id: None,
         }
     }
@@ -2574,6 +2592,7 @@ mod tests {
         let aliases = HashMap::new();
         let ctx = RowCtx {
             grouping: Some(300),
+            link_preview: crate::config::settings::LinkPreviewMode::default(),
             ..row_ctx_for_tests(&format, &theme, &aliases)
         };
         assert!(!continues(
@@ -2646,6 +2665,7 @@ mod tests {
             unread_threads: None,
             in_thread: false,
             grouping: None,
+            link_preview: crate::config::settings::LinkPreviewMode::default(),
             own_id: None,
         };
         let with = parent(3, Some(AT_1402));
@@ -2701,6 +2721,7 @@ mod tests {
             unread_threads: None,
             in_thread: false,
             grouping: None,
+            link_preview: crate::config::settings::LinkPreviewMode::default(),
             own_id: None,
         };
         render_rows(m, width, &ctx)
@@ -2734,6 +2755,7 @@ mod tests {
             unread_threads: None,
             in_thread: false,
             grouping: None,
+            link_preview: crate::config::settings::LinkPreviewMode::default(),
             own_id: None,
         };
         render_rows(m, width, &ctx)
@@ -3002,6 +3024,7 @@ mod tests {
             unread_threads: None,
             in_thread: false,
             grouping: None,
+            link_preview: crate::config::settings::LinkPreviewMode::default(),
             own_id: None,
         };
         let rows = render_rows(&m, 60, &ctx);
@@ -3033,6 +3056,7 @@ mod tests {
             unread_threads: None,
             in_thread: false,
             grouping: None,
+            link_preview: crate::config::settings::LinkPreviewMode::default(),
             own_id: None,
         };
         render_rows(m, width, &ctx)
@@ -3203,6 +3227,7 @@ mod tests {
             unread_threads: None,
             in_thread: false,
             grouping: None,
+            link_preview: crate::config::settings::LinkPreviewMode::default(),
             own_id: None,
         };
         assert_eq!(message_rows(&m, 40, &ctx), rows.len());
@@ -3236,6 +3261,7 @@ mod tests {
             unread_threads: None,
             in_thread: false,
             grouping: None,
+            link_preview: crate::config::settings::LinkPreviewMode::default(),
             own_id: None,
         };
         render_rows(m, width, &ctx)
@@ -3452,6 +3478,7 @@ mod tests {
                         unread_threads: None,
                         in_thread: false,
                         grouping: None,
+                        link_preview: crate::config::settings::LinkPreviewMode::default(),
                         own_id: None,
                     };
                     let style = theme.messages_body;
@@ -4485,6 +4512,7 @@ mod tests {
             unread_threads: None,
             in_thread: false,
             grouping: None,
+            link_preview: crate::config::settings::LinkPreviewMode::default(),
             own_id: None,
         };
         render_rows(m, width, &ctx)
@@ -4892,6 +4920,7 @@ mod tests {
             unread_threads: None,
             in_thread: false,
             grouping: None,
+            link_preview: crate::config::settings::LinkPreviewMode::default(),
             own_id: None,
         };
         let m = msg("alice", &vec![":tada:"; 40].join(" "));
@@ -4966,6 +4995,7 @@ mod tests {
             unread_threads: None,
             in_thread: false,
             grouping: None,
+            link_preview: crate::config::settings::LinkPreviewMode::default(),
             own_id: None,
         };
         let plain = msg("alice", "hello");
@@ -5012,6 +5042,7 @@ mod grouping_tests {
             followers: None,
             refs: None,
             quote: None,
+            previews: Vec::new(),
             attachments: Vec::new(),
         }
     }
@@ -5035,6 +5066,7 @@ mod grouping_tests {
             unread_threads: None,
             in_thread: false,
             grouping,
+            link_preview: crate::config::settings::LinkPreviewMode::default(),
             own_id: None,
         };
         f(&ctx)

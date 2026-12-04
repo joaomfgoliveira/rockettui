@@ -49,6 +49,19 @@ pub enum FollowOnSend {
     IfAtBottom,
 }
 
+/// How the title and description the server fetched for a link are shown under its message
+/// (config.toml `link_preview`, see the `link-preview` spec).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LinkPreviewMode {
+    /// No preview.
+    Off,
+    /// One dim line per link (`compact`, the default).
+    #[default]
+    Compact,
+    /// A card per link with the title, the host and a few lines of description (`normal`).
+    Normal,
+}
+
 /// A strftime pattern for message times. The field is private: the only way to build one from
 /// user input is `TimeFormat::parse`, which proves the pattern is valid and renders on one line.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,6 +129,8 @@ pub struct Settings {
     /// config.toml key `follow_on_send` (D-05): `"always"` (default) jumps to the newest message
     /// after every send; `"if_at_bottom"` follows only when the newest row was already visible.
     pub follow_on_send: FollowOnSend,
+    /// config.toml key `link_preview`: `"compact"` (default), `"normal"` or `"off"`.
+    pub link_preview: LinkPreviewMode,
     /// config.toml key `inline_images`: draw image attachments inline (and fetch them) where the
     /// terminal can show images. On by default.
     pub inline_images: bool,
@@ -304,6 +319,7 @@ impl Default for Settings {
             mark_read_delay_ms: DEFAULT_MARK_READ_DELAY_MS,
             message_grouping_seconds: DEFAULT_MESSAGE_GROUPING_SECONDS,
             follow_on_send: FollowOnSend::Always,
+            link_preview: LinkPreviewMode::Compact,
             inline_images: true,
             animate_images: true,
             image_max_rows: DEFAULT_IMAGE_MAX_ROWS,
@@ -327,6 +343,7 @@ const KNOWN_KEYS: &[&str] = &[
     "mark_read_delay_ms",
     "message_grouping_seconds",
     "follow_on_send",
+    "link_preview",
     "inline_images",
     "animate_images",
     "image_max_rows",
@@ -413,6 +430,19 @@ pub fn parse(src: Option<&str>, out: &mut Vec<Problem>) -> Settings {
         )
     {
         settings.follow_on_send = follow;
+    }
+    if let Some(value) = table.get("link_preview")
+        && let Some(mode) = reader.one_of(
+            value,
+            "link_preview",
+            &[
+                ("off", LinkPreviewMode::Off),
+                ("compact", LinkPreviewMode::Compact),
+                ("normal", LinkPreviewMode::Normal),
+            ],
+        )
+    {
+        settings.link_preview = mode;
     }
     if let Some(value) = table.get("key_timeout_ms") {
         let (lo, hi) = KEY_TIMEOUT_MS_RANGE;
@@ -891,6 +921,36 @@ mod tests {
         assert!(out[0].message.contains("expected a string"));
     }
 
+    #[test]
+    fn link_preview_values() {
+        let (s, out) = errors_of("");
+        assert_eq!(s.link_preview, LinkPreviewMode::Compact, "the default");
+        assert!(out.is_empty());
+        for (text, mode) in [
+            ("off", LinkPreviewMode::Off),
+            ("compact", LinkPreviewMode::Compact),
+            ("normal", LinkPreviewMode::Normal),
+        ] {
+            let (s, out) = errors_of(&format!("link_preview = \"{text}\"\n"));
+            assert_eq!(s.link_preview, mode);
+            assert!(out.is_empty(), "known key, no warning: {out:?}");
+        }
+
+        let (s, out) = errors_of("link_preview = \"big\"\n");
+        assert_eq!(s.link_preview, LinkPreviewMode::Compact);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].key.as_deref(), Some("link_preview"));
+        assert_eq!(out[0].severity, Severity::Error);
+        for allowed in ["\"off\"", "\"compact\"", "\"normal\""] {
+            assert!(out[0].message.contains(allowed), "{}", out[0].message);
+        }
+
+        let (s, out) = errors_of("link_preview = true\n");
+        assert_eq!(s.link_preview, LinkPreviewMode::Compact);
+        assert_eq!(out.len(), 1);
+        assert!(out[0].message.contains("expected a string"));
+    }
+
     fn errors_of(src: &str) -> (Settings, Vec<Problem>) {
         let mut out = Vec::new();
         let settings = parse(Some(src), &mut out);
@@ -929,6 +989,23 @@ mod tests {
                 .iter()
                 .all(|k| settings.notifications.events.contains(*k))
         );
+    }
+
+    #[test]
+    fn the_documented_link_preview_examples_parse() {
+        let doc = include_str!("../../docs/link-previews.md");
+        let mut blocks = doc
+            .split("```toml\n")
+            .skip(1)
+            .map(|rest| rest.split("```").next().unwrap_or(""));
+        let defaults = blocks.next().expect("defaults block");
+        let (settings, out) = errors_of(defaults);
+        assert!(out.is_empty(), "{out:?}");
+        assert_eq!(settings.link_preview, LinkPreviewMode::default());
+        let example = blocks.next().expect("example block");
+        let (settings, out) = errors_of(example);
+        assert!(out.is_empty(), "{out:?}");
+        assert_eq!(settings.link_preview, LinkPreviewMode::Normal);
     }
 
     #[test]

@@ -12,6 +12,7 @@ pub mod image_view;
 pub mod input;
 pub mod layout;
 pub mod link_picker;
+pub mod link_preview;
 pub mod links;
 pub mod markdown;
 pub mod mention;
@@ -145,6 +146,7 @@ mod tests {
                 followers: None,
                 refs: None,
                 quote: None,
+                previews: Vec::new(),
                 attachments: Vec::new(),
                 reactions: Vec::new(),
                 id: "hostile-0".to_string(),

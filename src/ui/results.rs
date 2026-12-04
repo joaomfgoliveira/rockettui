@@ -110,6 +110,7 @@ mod tests {
                 followers: None,
                 refs: None,
                 quote: None,
+                previews: Vec::new(),
                 attachments: Vec::new(),
                 reactions: Vec::new(),
                 id: format!("s{i}"),
@@ -283,6 +284,29 @@ mod tests {
     }
 
     #[test]
+    fn a_link_preview_is_drawn_under_a_search_result() {
+        let mut app = app_80x24();
+        open(&mut app, 5);
+        {
+            let results = app.results.as_mut().expect("results");
+            results.messages[0].body = "see https://example.com/post/1".to_string();
+            results.messages[0].previews = vec![crate::data::LinkPreview {
+                url: "https://example.com/post/1".to_string(),
+                title: Some("Result Preview Title".to_string()),
+                description: None,
+            }];
+        }
+        let out = render_to_string(&app, 80, 24);
+        assert!(
+            out.contains("> Result Preview Title - example.com"),
+            "{out}"
+        );
+        app.settings.link_preview = crate::config::settings::LinkPreviewMode::Off;
+        let out = render_to_string(&app, 80, 24);
+        assert!(!out.contains("Result Preview Title"), "{out}");
+    }
+
+    #[test]
     fn results_80x24() {
         let mut app = app_80x24();
         open(&mut app, 5);
@@ -371,6 +395,7 @@ mod tests {
                     followers: None,
                     refs: None,
                     quote: None,
+                    previews: Vec::new(),
                     attachments: Vec::new(),
                     reactions: Vec::new(),
                     id: format!("c{i}"),

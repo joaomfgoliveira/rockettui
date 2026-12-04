@@ -180,6 +180,7 @@ mod tests {
             followers: None,
             refs: None,
             quote: None,
+            previews: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
             id: id.to_string(),
@@ -424,6 +425,7 @@ mod tests {
             followers: None,
             refs: None,
             quote: None,
+            previews: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
             ..msg(room, id, ts)
@@ -439,6 +441,62 @@ mod tests {
             app.messages[&room][view.cursor].id.clone(),
             starts[view.cursor] as isize - view.top_row as isize,
         )
+    }
+
+    fn preview(url: &str, title: &str) -> crate::data::LinkPreview {
+        crate::data::LinkPreview {
+            url: url.to_string(),
+            title: Some(title.to_string()),
+            description: None,
+        }
+    }
+
+    #[test]
+    fn an_edit_that_replaces_a_link_replaces_its_preview() {
+        let mut app = open_general(3);
+        let room = rid("r-general");
+        let mut first = edited_copy("r-general", "m1", 110, "see https://a.example");
+        first.previews = vec![preview("https://a.example", "A")];
+        update(&mut app, Action::RtMessage(first));
+        assert_eq!(app.messages[&room][1].previews[0].url, "https://a.example");
+        let mut second = edited_copy("r-general", "m1", 110, "see https://b.example");
+        second.previews = vec![preview("https://b.example", "B")];
+        update(&mut app, Action::RtMessage(second));
+        let held = &app.messages[&room][1];
+        assert_eq!(held.previews.len(), 1);
+        assert_eq!(held.previews[0].url, "https://b.example");
+    }
+
+    #[test]
+    fn previews_that_arrive_after_the_message_show_without_an_edit() {
+        let mut app = open_general(3);
+        let room = rid("r-general");
+        let held = app.messages[&room][1].clone();
+        let mut later = held.clone();
+        later.previews = vec![preview("https://a.example", "A")];
+        update(&mut app, Action::RtMessage(later));
+        let held_now = &app.messages[&room][1];
+        assert_eq!(held_now.previews.len(), 1);
+        assert_eq!(held_now.body, held.body);
+        assert!(!held_now.edited);
+        assert_eq!(ids(&app, "r-general"), ["m0", "m1", "m2"]);
+    }
+
+    #[test]
+    fn a_deleted_message_loses_its_previews() {
+        let mut app = open_general(3);
+        let room = rid("r-general");
+        let mut with = app.messages[&room][1].clone();
+        with.previews = vec![preview("https://a.example", "A")];
+        update(&mut app, Action::RtMessage(with));
+        update(
+            &mut app,
+            Action::RtDeleted {
+                room: room.clone(),
+                id: "m1".to_string(),
+            },
+        );
+        assert!(app.messages[&room][1].previews.is_empty());
     }
 
     #[test]

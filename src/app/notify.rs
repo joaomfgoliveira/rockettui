@@ -258,6 +258,7 @@ mod tests {
             refs: None,
             attachments: Vec::new(),
             quote: None,
+            previews: Vec::new(),
         }
     }
 

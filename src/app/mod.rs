@@ -563,6 +563,7 @@ impl App {
             unread_threads: None,
             in_thread: false,
             grouping: None,
+            link_preview: self.settings.link_preview,
         }
     }
 
@@ -993,6 +994,7 @@ mod tests {
                     followers: None,
                     refs: None,
                     quote: None,
+                    previews: Vec::new(),
                     attachments: Vec::new(),
                     reactions: Vec::new(),
                     id: format!("u-{n}"),

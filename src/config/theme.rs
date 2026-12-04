@@ -63,6 +63,7 @@ pub const ELEMENT_PATHS: &[&str] = &[
     "messages.link",
     "messages.heading",
     "messages.quote",
+    "messages.link_preview",
     "messages.code_block",
     "messages.rule",
     "messages.list_marker",
@@ -318,6 +319,8 @@ pub struct Theme {
     pub messages_heading: Style,
     /// The gutter of a quote (`> text`).
     pub messages_quote: Style,
+    /// The text of a link preview: what the server fetched for a link of the message.
+    pub messages_link_preview: Style,
     /// The lines of a fenced code block.
     pub messages_code_block: Style,
     /// A horizontal rule (`---`).
@@ -437,6 +440,7 @@ impl Default for Theme {
             messages_link: plain.fg(Color::Blue).add_modifier(Modifier::UNDERLINED),
             messages_heading: plain.add_modifier(Modifier::BOLD),
             messages_quote: plain.fg(Color::DarkGray),
+            messages_link_preview: plain.add_modifier(Modifier::DIM),
             messages_code_block: plain.fg(Color::LightRed),
             messages_rule: plain.fg(Color::DarkGray),
             messages_list_marker: plain.fg(Color::LightCyan),
@@ -533,6 +537,7 @@ impl Theme {
             ("messages", "link") => Some(&mut self.messages_link),
             ("messages", "heading") => Some(&mut self.messages_heading),
             ("messages", "quote") => Some(&mut self.messages_quote),
+            ("messages", "link_preview") => Some(&mut self.messages_link_preview),
             ("messages", "code_block") => Some(&mut self.messages_code_block),
             ("messages", "rule") => Some(&mut self.messages_rule),
             ("messages", "list_marker") => Some(&mut self.messages_list_marker),
@@ -1102,8 +1107,8 @@ mod tests {
     fn every_element_is_themeable() {
         assert_eq!(
             ELEMENT_PATHS.len(),
-            82,
-            "17 chrome and border paths, the seventeen messages and thread elements, the two thread badge elements and the thread unread mark, the five help elements, the four context elements, the search match, the three results elements, the five reactions popup elements and the eleven picker elements, the four mention and channel elements the five markdown elements, the five block elements and the two table elements"
+            83,
+            "17 chrome and border paths, the seventeen messages and thread elements, the two thread badge elements and the thread unread mark, the five help elements, the four context elements, the search match, the three results elements, the five reactions popup elements and the eleven picker elements, the four mention and channel elements the five markdown elements, the five block elements, the two table elements and the link preview element"
         );
         let mut toml = String::new();
         for (i, path) in ELEMENT_PATHS.iter().enumerate() {
@@ -1346,6 +1351,39 @@ mod tests {
         assert_eq!(theme.messages_quote.fg, Some(Color::Cyan));
         assert_eq!(theme.messages_rule.fg, Some(Color::Gray));
         assert_eq!(theme.messages_list_marker.fg, Some(Color::Green));
+    }
+
+    #[test]
+    fn the_link_preview_element_is_dim_and_themeable() {
+        let t = Theme::default();
+        assert!(t.messages_link_preview.add_modifier.contains(Modifier::DIM));
+        let (theme, out) = parse_str("[messages.body]\nfg = \"green\"\n");
+        assert!(out.is_empty(), "{out:?}");
+        assert_eq!(theme.messages_link_preview, t.messages_link_preview);
+        let (theme, out) = parse_str("[messages.link_preview]\nfg = \"cyan\"\n");
+        assert!(out.is_empty(), "{out:?}");
+        assert_eq!(theme.messages_link_preview.fg, Some(Color::Cyan));
+        let (_, out) = parse_str("[messages.link_preview]\nfg = \"nope\"\n");
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(out[0].key.as_deref(), Some("messages.link_preview.fg"));
+        assert!(
+            out[0].message.contains("invalid color"),
+            "{}",
+            out[0].message
+        );
+    }
+
+    #[test]
+    fn the_documented_link_preview_theme_example_parses() {
+        let doc = include_str!("../../docs/link-previews.md");
+        let block = doc
+            .split("```toml\n")
+            .filter_map(|rest| rest.split("```").next())
+            .find(|b| b.contains("[messages.link_preview]"))
+            .expect("theme block");
+        let (theme, out) = parse_str(block);
+        assert!(out.is_empty(), "{out:?}");
+        assert_eq!(theme.messages_link_preview.fg, Some(Color::Cyan));
     }
 
     #[test]

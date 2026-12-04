@@ -243,6 +243,10 @@ pub struct WireMsg {
     /// The channels the text references: a list of objects with a `name`. Read like `mentions`.
     #[serde(default)]
     pub channels: Option<serde_json::Value>,
+    /// The links of the text with the page data the server fetched for them: a list of objects with
+    /// a `url` and a `meta` object. Read leniently, like `mentions`. Never printed.
+    #[serde(default)]
+    pub urls: Option<serde_json::Value>,
 }
 
 /// One reaction of a message: the shortcode as the server writes it (`:+1:`, with the colons) and

@@ -662,6 +662,7 @@ mod tests {
                 followers: None,
                 refs: None,
                 quote: None,
+                previews: Vec::new(),
                 attachments: Vec::new(),
                 reactions: Vec::new(),
                 id: "long-author".to_string(),
@@ -704,6 +705,7 @@ mod tests {
             followers: None,
             refs: None,
             quote: None,
+            previews: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
             id: "hostile".to_string(),
@@ -752,6 +754,7 @@ mod tests {
             followers: None,
             refs: None,
             quote: None,
+            previews: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
             id: id.to_string(),
@@ -879,6 +882,7 @@ mod tests {
             followers: None,
             refs: None,
             quote: None,
+            previews: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
             id: id.to_string(),
@@ -1016,6 +1020,7 @@ mod tests {
             followers: None,
             refs: None,
             quote: None,
+            previews: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
         }
@@ -1260,6 +1265,7 @@ mod tests {
             followers: None,
             refs: None,
             quote: None,
+            previews: Vec::new(),
             attachments: Vec::new(),
             reactions,
             id: id.to_string(),
@@ -1372,6 +1378,7 @@ mod tests {
             followers: None,
             refs: None,
             quote: None,
+            previews: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
             id: id.to_string(),
@@ -1391,6 +1398,7 @@ mod tests {
                     followers: None,
                     refs: None,
                     quote: None,
+                    previews: Vec::new(),
                     attachments: Vec::new(),
                     ..msg("1", 60, "deploy plan")
                 },
@@ -1400,6 +1408,7 @@ mod tests {
                     followers: None,
                     refs: None,
                     quote: None,
+                    previews: Vec::new(),
                     attachments: Vec::new(),
                     ..msg("2", 120, "who owns the rollback")
                 },
@@ -1413,6 +1422,86 @@ mod tests {
         );
         app.open_room(room);
         app
+    }
+
+    /// `app_with_threads` with a link and its preview on the last message.
+    fn app_with_previews(mode: crate::config::settings::LinkPreviewMode) -> App {
+        let mut app = app_with_threads(wrap::MessageLayout::TwoLine);
+        app.settings.link_preview = mode;
+        let room = RoomId("quiet".to_string());
+        let last = app.messages.get_mut(&room).unwrap().last_mut().unwrap();
+        last.body = "read https://example.com/post/1 now".to_string();
+        last.previews = vec![crate::data::LinkPreview {
+            url: "https://example.com/post/1".to_string(),
+            title: Some("Example Post".to_string()),
+            description: Some("What the post says, in a sentence or two.".to_string()),
+        }];
+        app
+    }
+
+    #[test]
+    fn a_compact_link_preview_is_one_line_under_the_message_52x20() {
+        let app = app_with_previews(crate::config::settings::LinkPreviewMode::Compact);
+        let terminal = render_pane(&app);
+        let text = all_text(&terminal);
+        assert!(text.contains("> Example Post - example.com"), "{text}");
+        assert!(!text.contains("What the post says"), "{text}");
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn a_normal_link_preview_is_a_card_under_the_message_52x20() {
+        let app = app_with_previews(crate::config::settings::LinkPreviewMode::Normal);
+        let terminal = render_pane(&app);
+        let text = all_text(&terminal);
+        assert!(text.contains("Example Post"), "{text}");
+        assert!(text.contains("example.com"), "{text}");
+        assert!(text.contains("What the post says"), "{text}");
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn previews_add_rows_to_the_message_that_owns_them_and_off_adds_none() {
+        use crate::config::settings::LinkPreviewMode::{Compact, Normal, Off};
+        let room = RoomId("quiet".to_string());
+        let rows = |mode| {
+            let app = app_with_previews(mode);
+            let starts = crate::app::messages::row_starts(&app, &room);
+            starts[4] - starts[3]
+        };
+        let off = rows(Off);
+        assert_eq!(rows(Compact), off + 1, "one line");
+        assert!(rows(Normal) >= off + 3, "title, host and description");
+        let without = {
+            let mut app = app_with_previews(Compact);
+            app.messages
+                .get_mut(&room)
+                .unwrap()
+                .last_mut()
+                .unwrap()
+                .previews
+                .clear();
+            let starts = crate::app::messages::row_starts(&app, &room);
+            starts[4] - starts[3]
+        };
+        assert_eq!(off, without, "off is the same as no preview");
+    }
+
+    #[test]
+    fn the_cursor_moves_from_message_to_message_over_preview_rows() {
+        let mut app = app_with_previews(crate::config::settings::LinkPreviewMode::Normal);
+        let room = RoomId("quiet".to_string());
+        assert_eq!(view(&app, &room).cursor, 3, "opens on the newest message");
+        press(&mut app, "k");
+        assert_eq!(view(&app, &room).cursor, 2);
+        press(&mut app, "j");
+        assert_eq!(view(&app, &room).cursor, 3);
+        press(&mut app, "j");
+        assert_eq!(
+            view(&app, &room).cursor,
+            3,
+            "no cursor row of its own on a preview"
+        );
     }
 
     #[test]
@@ -1668,6 +1757,7 @@ mod tests {
             followers: None,
             refs: None,
             quote: None,
+            previews: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
             id: id.to_string(),
@@ -1884,6 +1974,7 @@ mod tests {
             followers: None,
             refs: None,
             quote: None,
+            previews: Vec::new(),
             attachments: Vec::new(),
         }
     }
