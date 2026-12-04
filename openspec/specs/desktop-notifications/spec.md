@@ -7,7 +7,7 @@ Lets the user know about messages that matter while rockettui is not in front of
 ## Requirements
 
 ### Requirement: Notification kinds
-A live message SHALL have exactly one kind: `mention` when it names the user, else `group_mention` when it addresses `@all` or `@here`, else `thread` when it is a reply in a thread the user follows, else `direct` when it is in a direct message, else `channel`.
+A live message SHALL have exactly one kind: `mention` when it names the user, else `group_mention` when it addresses `@all` or `@here`, else `thread` when it is a reply in a thread the user follows, else `direct` when it is in a direct message, else `channel`. A reply in a thread the user does not follow, and that names no one, SHALL have no kind and raise nothing.
 
 #### Scenario: A DM that names the user
 - **WHEN** a message in a DM contains `@` followed by the user's name
@@ -16,6 +16,14 @@ A live message SHALL have exactly one kind: `mention` when it names the user, el
 #### Scenario: An at-all in a channel
 - **WHEN** a message in a joined channel contains `@all`
 - **THEN** its kind is `group_mention`, not `channel`
+
+#### Scenario: Reply in a thread the user does not follow
+- **WHEN** a reply arrives in a thread the user does not follow, in a channel or a DM, and it names no one
+- **THEN** it raises no notification, whatever `events` holds
+
+#### Scenario: Mention in a thread the user does not follow
+- **WHEN** a reply in a thread the user does not follow names the user
+- **THEN** its kind is `mention`
 
 #### Scenario: Plain channel message
 - **WHEN** a message in a joined channel names nobody and is not a followed-thread reply
