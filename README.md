@@ -1,0 +1,188 @@
+# rockettui
+
+A terminal client for [Rocket.Chat](https://rocket.chat), written in Rust with
+[ratatui](https://ratatui.rs) and navigated with Neovim-style modal keybindings. Read and send
+messages, with live incoming ones, entirely from the keyboard.
+
+It is a personal side project, built for fun and to learn Rust, async and TUI architecture. It
+acts as a normal client with your own account and is not a replacement for the official one.
+
+## What it does
+
+- Rooms: channels, private groups, discussions, teams and DMs, with favorites, custom folders,
+  unread counts and mention badges.
+- Reading: history with paging, live messages, edits and deletes, reconnect with gap recovery,
+  markdown (inline, blocks, tables), reactions, quotes, threads, link previews.
+- Writing: multi-line input, edit and delete your own messages, quote, thread replies, `@` and `#`
+  autocomplete, emoji box, per-room drafts.
+- Search in the open room, and on the server with results you can open in context.
+- Attachments: inline images and video in kitty-compatible terminals, or open them with your own
+  program. Desktop notifications.
+- Everything is rebindable and themeable.
+
+Not supported, on purpose: end-to-end encrypted rooms (shown as "encrypted, not supported"),
+calls, uploads, admin features and mouse-first use. See [`docs/objective.md`](docs/objective.md).
+
+## Requirements
+
+- Rust 1.88 or newer (edition 2024).
+- A Rocket.Chat server and a Personal Access Token for your account (see below).
+- Optional: a kitty-compatible terminal for inline images and video, `ffmpeg` and `ffprobe` for
+  video, `notify-send` for desktop notifications, `xdg-open` (or your own program) for opening
+  attachments and links.
+
+## Run
+
+```sh
+cargo run --release
+```
+
+or `cargo install --path .` and run `rockettui`.
+
+### Credentials
+
+rockettui logs in with a user id and a Personal Access Token. Create the token in the Rocket.Chat
+web client under your profile (My Account, Personal Access Tokens). It can be revoked at any time.
+
+Give it the server URL, user id and token through environment variables:
+
+```sh
+export ROCKETTUI_SERVER_URL="https://chat.example.com"
+export ROCKETTUI_USER_ID="..."
+export ROCKETTUI_TOKEN="..."
+```
+
+or in `~/.config/rockettui/config.toml` (`server_url`, `user_id`, `token`). Environment variables
+win over the file, key by key. If the token is in the file, keep it private with
+`chmod 600 ~/.config/rockettui/config.toml`; rockettui warns if the file is readable by others. An
+`http://` URL to a remote host also warns, because the token would travel in clear text.
+
+The token is never logged or printed, and neither are message contents.
+
+## Configuration
+
+Three optional TOML files live in `~/.config/rockettui/` (`$XDG_CONFIG_HOME` is honored). Without
+them the defaults apply. If a file is invalid, rockettui shows every problem on an error screen,
+then exits with code 1 and repeats the report on stderr; it never starts half configured.
+
+### `config.toml`
+
+```toml
+server_url = "https://chat.example.com"   # or ROCKETTUI_SERVER_URL
+# user_id = "..."                         # or ROCKETTUI_USER_ID
+# token   = "..."                         # or ROCKETTUI_TOKEN
+
+keymap_preset            = "vim"          # "vim" or "vim-extras" (adds Tab / Shift-Tab pane cycling)
+sidebar_width            = 28             # 10-60
+history_size             = 50             # 1-1000, messages loaded per page
+timestamp_format         = "%H:%M"        # strftime-style, local time
+message_layout           = "compact"      # "compact" or "two_line"
+key_timeout_ms           = 1000           # 100-5000, wait for the rest of a key sequence
+mark_read_delay_ms       = 1500           # 0-60000, how long a room stays open before it is marked read
+message_grouping_seconds = 180            # 0-3600, 0 turns grouping off
+follow_on_send           = "always"       # or "if_at_bottom"
+link_preview             = "compact"      # "off", "compact" or "normal"
+inline_images            = true
+image_max_rows           = 12             # 3-40
+animate_images           = true
+inline_video             = true
+ffmpeg                   = "ffmpeg"
+ffprobe                  = "ffprobe"
+
+[open]                                    # programs for opening attachments and links
+# image   = ["feh"]
+# video   = ["mpv", "--force-window"]
+# link    = ["firefox", "--new-tab"]
+# default = ["xdg-open"]
+
+[notifications]
+enabled      = true
+events       = ["direct", "mention"]      # also: group_mention, thread, channel, all
+body         = "sender"                   # "none", "sender" or "full"
+when_focused = false
+
+[emoji_aliases]                           # shortcode (no colons) -> text shown
+# partyparrot = "🦜"
+```
+
+Desktop notifications are described in [`docs/notifications.md`](docs/notifications.md) and link
+previews in [`docs/link-previews.md`](docs/link-previews.md).
+
+### `keymap.toml`
+
+Bindings are layered on top of the chosen preset, per mode, in Vim notation. `"none"` removes a
+binding.
+
+```toml
+[normal]
+"J"     = "move_down"
+"<C-d>" = "none"
+```
+
+The tables are `[normal]`, `[insert]`, `[command]` and `[video]`. `:help` lists every binding of
+your active keymap, and `?` explains the selected object.
+
+### `theme.toml`
+
+Per-element styles grouped by pane, with optional `fg`, `bg` and `modifiers`. Colors are named
+ANSI colors (`cyan`, `light-blue`), a 256-color index or `#rrggbb`.
+
+```toml
+author_palette = ["cyan", "#ff8800", "light-green"]
+
+[sidebar.cursor]
+fg = "black"
+bg = "cyan"
+
+[border.focused]
+fg = "light-blue"
+
+[markers]
+unread = "*"
+```
+
+Border style and marker strings (fold, unread, encrypted, bullet, quote and so on) are set here too.
+
+## Using it
+
+Modes work as in Vim: Normal, Insert and Command.
+
+| Key | Does |
+|-----|------|
+| `j` `k`, `gg` `G`, `Ctrl-d` `Ctrl-u` | move, jump, half page; a count repeats (`5j`) |
+| `Ctrl-w` then `h` `j` `l` | move focus between panes |
+| `Enter` | open the room under the cursor |
+| `i` `a` `o` | write a message; `Esc` or `Ctrl-c` back to Normal |
+| `Ctrl-k` | quick room switcher |
+| `:` | command mode |
+| `?` | help for the selected object |
+
+Useful commands: `:q` (`:q!` to quit with undelivered messages), `:reconnect`, `:reload`,
+`:search <text>`, `:help`, `:markdown`.
+
+Most other actions are `g` sequences (`gt` thread, `gq` quote, `gx` open a link, `gi` room info,
+`gT` thread list, and more). `:help` has the full, current list.
+
+## Develop
+
+```sh
+cargo test
+cargo clippy
+```
+
+A throwaway local Rocket.Chat in Docker, with seeded users, rooms and a token, is described in
+[`dev/README.md`](dev/README.md). Use it for anything that talks to a server.
+
+The architecture is Elm/TEA: one `App` state, one `Action` enum, one channel and one reducer.
+Source layout: `src/app` (state and reducer), `src/api` (REST), `src/realtime` (DDP over
+WebSocket), `src/ui` (drawing), `src/config` (config, keymap and theme), `src/data` (domain types).
+
+### Specs and changes
+
+What the app does today is in [`openspec/specs/`](openspec/specs/), one spec per capability. Work
+in flight is in `openspec/changes/`. A behavior change goes through an OpenSpec change so the
+specs stay current; trivial fixes and refactors can be edited directly.
+
+## License
+
+[MIT](LICENSE)
