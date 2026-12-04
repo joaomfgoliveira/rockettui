@@ -31,5 +31,5 @@ Depends on `add-emoji-box-grid` being implemented first.
 
 ## Workflow follow-up
 
-- Update `/home/joliveira/Documents/Obsidian Vault/Personal/Projects/Rockettui/Features.md` when the change is archived.
+- Update `~/Documents/Obsidian Vault/Personal/Projects/Rockettui/Features.md` when the change is archived.
 - Archive after `add-emoji-box-grid`, so its `reaction-picker` and `emoji-recents` specs exist first.

@@ -58,7 +58,7 @@ This project uses OpenSpec (`openspec/`), not GSD. `.planning/` is a frozen arch
 
 ## Features list
 
-On every new feature, update `/home/joliveira/Documents/Obsidian Vault/Personal/Projects/Rockettui/Features.md`: tick the checkbox or add a line under the right section, and refresh the `Progress` count and `Last updated` date. Do it when the change is archived (`/openspec-archive-change`) or when a direct edit adds user-visible behavior.
+On every new feature, update `~/Documents/Obsidian Vault/Personal/Projects/Rockettui/Features.md`: tick the checkbox or add a line under the right section, and refresh the `Progress` count and `Last updated` date. Do it when the change is archived (`/openspec-archive-change`) or when a direct edit adds user-visible behavior.
 
 ## Secrets and servers
 

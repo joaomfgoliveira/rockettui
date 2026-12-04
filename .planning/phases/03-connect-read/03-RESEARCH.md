@@ -63,7 +63,7 @@
 
 ## Project Constraints (from CLAUDE.md)
 
-Source: `/home/joliveira/personal-projects/rockettui/.claude/CLAUDE.md` (read this session). Treated with the authority of locked decisions.
+Source: `~/personal-projects/rockettui/.claude/CLAUDE.md` (read this session). Treated with the authority of locked decisions.
 
 - **Tech stack:** Rust, `ratatui` + `crossterm`, `tokio`, `reqwest` + `serde`, `serde` + `toml`. `tokio-tungstenite` is for Phase 5, not now.
 - **Architecture:** Elm/TEA: one `App` state, one `Action` enum, one channel, one reducer. The reducer never does IO or reads clocks.

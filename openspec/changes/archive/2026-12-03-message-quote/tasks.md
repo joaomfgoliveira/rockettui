@@ -40,4 +40,4 @@
 ## Workflow follow-up
 
 - Archive with `/openspec-archive-change` and sync the specs.
-- Update `/home/joliveira/Documents/Obsidian Vault/Personal/Projects/Rockettui/Features.md`: add the quote line, refresh `Progress` and `Last updated`.
+- Update `~/Documents/Obsidian Vault/Personal/Projects/Rockettui/Features.md`: add the quote line, refresh `Progress` and `Last updated`.

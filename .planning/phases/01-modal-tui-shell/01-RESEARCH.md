@@ -68,7 +68,7 @@ Everything else is conventional: use `ratatui::init()/restore()` (it installs th
 
 ## Project Constraints (from CLAUDE.md)
 
-Read from `/home/joliveira/personal-projects/rockettui/.claude/CLAUDE.md`:
+Read from `~/personal-projects/rockettui/.claude/CLAUDE.md`:
 - **Tech stack (fixed by author):** Rust, `ratatui` + `crossterm`, `tokio`, `reqwest` + `serde`, `tokio-tungstenite`, `serde` + `toml`. Phase 1 uses only the first three.
 - **Architecture:** Elm/TEA — one `App` state, one `Action` enum, one channel, one reducer.
 - **Security:** act only as a normal client; never log tokens or message contents. (Relevant now: do not derive `Debug` on types that carry message text without redaction; do not print to stdout/stderr while in the alternate screen.)

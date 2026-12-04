@@ -11,4 +11,4 @@ Hard rules, no exceptions, even when a task seems to need them:
 
 ## Features list
 
-The features list lives in the user's Obsidian vault: `/home/joliveira/Documents/Obsidian Vault/Personal/Projects/Rockettui/Features.md`. On every new feature (when its OpenSpec change is archived, or a direct edit adds user-visible behavior), update that file: tick the feature's checkbox or add a line under the right section, and refresh the `Progress` count and the `Last updated` date. Keep the same style (plain language, no jargon).
+The features list lives in the user's Obsidian vault: `~/Documents/Obsidian Vault/Personal/Projects/Rockettui/Features.md`. On every new feature (when its OpenSpec change is archived, or a direct edit adds user-visible behavior), update that file: tick the feature's checkbox or add a line under the right section, and refresh the `Progress` count and the `Last updated` date. Keep the same style (plain language, no jargon).

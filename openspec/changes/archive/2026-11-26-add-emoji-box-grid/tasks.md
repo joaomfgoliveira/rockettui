@@ -38,5 +38,5 @@
 
 ## Workflow follow-up
 
-- Update `/home/joliveira/Documents/Obsidian Vault/Personal/Projects/Rockettui/Features.md` when the change is archived.
+- Update `~/Documents/Obsidian Vault/Personal/Projects/Rockettui/Features.md` when the change is archived.
 - Archive with `/openspec-archive-change` after the three emoji changes' dependencies are satisfied.

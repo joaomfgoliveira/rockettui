@@ -74,7 +74,7 @@
 
 ## Project Constraints (from CLAUDE.md)
 
-Read from `/home/joliveira/personal-projects/rockettui/.claude/CLAUDE.md` this session:
+Read from `~/personal-projects/rockettui/.claude/CLAUDE.md` this session:
 - Tech stack is author-chosen: Rust, `ratatui` + `crossterm`, `tokio`, `reqwest` + `serde`, `tokio-tungstenite`, `serde` + `toml`. Do not add alternatives.
 - Architecture: Elm/TEA, one `App` state, one `Action` enum, one channel, one reducer. IO only through `Effect`.
 - Security: normal client with the user's own account; revocable PAT never committed or logged; **never log message contents**; credentials from env var or `chmod 600` config file.
@@ -103,7 +103,7 @@ The app is a single-process TUI, so "tiers" are the project's own layers.
 ### Core (all already in `Cargo.toml`; no new dependency is needed)
 | Library | Version in repo | Purpose in this phase | Why |
 |---------|-----------------|-----------------------|-----|
-| reqwest | 0.13 (`json`, `query`) | `POST chat.sendMessage` with `.json(&body)`; `GET chat.getMessage` | [VERIFIED: /home/joliveira/personal-projects/rockettui/Cargo.toml `reqwest = { version = "0.13", features = ["json", "query"] }`]. `json` is already enabled, so `RequestBuilder::json` is available |
+| reqwest | 0.13 (`json`, `query`) | `POST chat.sendMessage` with `.json(&body)`; `GET chat.getMessage` | [VERIFIED: ~/personal-projects/rockettui/Cargo.toml `reqwest = { version = "0.13", features = ["json", "query"] }`]. `json` is already enabled, so `RequestBuilder::json` is available |
 | serde / serde_json | 1.0.229 / 1.0.154 | `#[derive(Serialize)]` request body, `Deserialize` response reusing `WireMsg` | [VERIFIED: Cargo.toml]. Never hand-build JSON strings (injection-safe) |
 | tokio | 1 (`rt-multi-thread`,`macros`,`sync`,`time`) | Effect tasks; `tokio::time` only if a test needs delays | [VERIFIED: Cargo.toml] |
 | chrono | 0.4.45 | Already parses the response `ts` through `ApiDate` | [VERIFIED: src/api/wire.rs `ApiDate`] |
@@ -199,7 +199,7 @@ src/
 
 ### Pattern 1: Pending state on the message (`Message.send`)
 **What:** a Copy enum with no text, so a derived `Debug` is safe, stored on each `Message`.
-**Source of truth read:** `/home/joliveira/personal-projects/rockettui/src/data/mod.rs:58-69`:
+**Source of truth read:** `~/personal-projects/rockettui/src/data/mod.rs:58-69`:
 ```rust
 /// One chat message. Its `Debug` is written by hand and prints no body or author text.
 #[derive(Clone, PartialEq)]
@@ -214,7 +214,7 @@ pub struct Message {
     pub kind: MessageKind,
 }
 ```
-**Why a field:** `pump()` needs the order of pending messages relative to each other and to server messages, retry/discard need to find the message by id, the renderer needs the state per message, and D-04 requires the swap to keep the vector position (the per-room cursor `MsgView.cursor` is a vector index, `/home/joliveira/personal-projects/rockettui/src/app/messages.rs:15-18`: `pub struct MsgView { pub cursor: usize, pub top_row: usize, }`). One vector holding everything keeps all of those consistent. Cost: 15 existing `kind: MessageKind` struct literals (src/app/update.rs, redaction.rs, data/fake.rs, data/mod.rs, ui/mod.rs, ui/messages.rs, action.rs, app/history.rs, ui/wrap.rs, api/mod.rs, plus `api/map.rs:217-224`) need `send: SendState::Sent` (mechanical; do it in the first plan, compiler-guided).
+**Why a field:** `pump()` needs the order of pending messages relative to each other and to server messages, retry/discard need to find the message by id, the renderer needs the state per message, and D-04 requires the swap to keep the vector position (the per-room cursor `MsgView.cursor` is a vector index, `~/personal-projects/rockettui/src/app/messages.rs:15-18`: `pub struct MsgView { pub cursor: usize, pub top_row: usize, }`). One vector holding everything keeps all of those consistent. Cost: 15 existing `kind: MessageKind` struct literals (src/app/update.rs, redaction.rs, data/fake.rs, data/mod.rs, ui/mod.rs, ui/messages.rs, action.rs, app/history.rs, ui/wrap.rs, api/mod.rs, plus `api/map.rs:217-224`) need `send: SendState::Sent` (mechanical; do it in the first plan, compiler-guided).
 ```rust
 // data/mod.rs
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -237,7 +237,7 @@ Request, `POST {base}/api/v1/chat.sendMessage`, JSON:
 ```
 - `_id`: `{type:'string', nullable:true}`, no pattern or length rule in the schema; the server only requires it not to match an existing message [CITED: apps/meteor/packages/rest-typings chat.ts `chatSendMessageSchema` at tag 8.9.1; docs: "ID for the new message. Must not match an existing message."].
 - **Do not send `ts`, `u`, `md`, `urls`, `pinned`:** 8.9.1 only logs a deprecation, **9.0.0 rejects** them with 400 [CITED: docs "Since version 9.0.0, fields the server sets ... are rejected"; 9.0.0 chat.ts `splitSendMessageFields`/"cannot be set through 'chat.sendMessage'"]. Sending only `_id`, `rid`, `msg` is valid on both.
-- Success: HTTP 200 `{"message": {rid, msg, ts, u:{_id,username,name}, _id, _updatedAt, md, mentions, channels, urls}, "success": true}` where `message._id` is the supplied id. `ts` is a JSON-serialized Date, an ISO 8601 string with milliseconds, which the existing `ApiDate::Iso` handles, `ApiDate::Ejson` covers the other form [CITED: docs example + 8.9.1 handler `API.v1.success({ message })`; VERIFIED in repo: /home/joliveira/personal-projects/rockettui/src/api/wire.rs:11-19 `pub enum ApiDate { Iso(String), Ejson { #[serde(rename = "$date")] ms: i64 }, }`]. Note `chat.postMessage` instead returns a top-level numeric `ts` plus `channel`; irrelevant once `chat.sendMessage` is used.
+- Success: HTTP 200 `{"message": {rid, msg, ts, u:{_id,username,name}, _id, _updatedAt, md, mentions, channels, urls}, "success": true}` where `message._id` is the supplied id. `ts` is a JSON-serialized Date, an ISO 8601 string with milliseconds, which the existing `ApiDate::Iso` handles, `ApiDate::Ejson` covers the other form [CITED: docs example + 8.9.1 handler `API.v1.success({ message })`; VERIFIED in repo: ~/personal-projects/rockettui/src/api/wire.rs:11-19 `pub enum ApiDate { Iso(String), Ejson { #[serde(rename = "$date")] ms: i64 }, }`]. Note `chat.postMessage` instead returns a top-level numeric `ts` plus `channel`; irrelevant once `chat.sendMessage` is used.
 - Rate limit: `chat.sendMessage` has its own limiter `{ numRequestsAllowed: 5, intervalTimeInMS: 1000, bypassPermissions: ['send-many-messages'] }` in addition to the global one [CITED: 8.9.1 chat.ts]. Because sends are serialized per room, a single room cannot exceed this unless responses return in under ~200 ms; map 429 to a send failure, never auto-retry.
 - Size: `msg.length > settings Message_MaxAllowedSize` throws `error-message-size-exceeded` [CITED: executeSendMessage in apps/meteor/server/meteor-methods/messages/sendMessage.ts]. The default value (commonly 5000) is [ASSUMED] (A2).
 
@@ -250,10 +250,10 @@ pub struct SendResp { pub message: WireMsg }
 #[derive(serde::Serialize)] struct SendBody<'a> { message: SendMsg<'a> }
 #[derive(serde::Serialize)] struct SendMsg<'a> { #[serde(rename = "_id")] id: &'a str, rid: &'a str, msg: &'a str }
 ```
-`map::history` builds `Message` inside a loop at `/home/joliveira/personal-projects/rockettui/src/api/map.rs:204-232`; extract the per-message construction (author `msg.u.username.unwrap_or_else(|| "unknown".to_string())`, `ts: msg.ts.secs().unwrap_or(0)`, `kind_and_body`) into `pub fn message(room: &RoomId, msg: WireMsg) -> Message` and have both `history` and `send_message` call it, with `send: SendState::Sent`.
+`map::history` builds `Message` inside a loop at `~/personal-projects/rockettui/src/api/map.rs:204-232`; extract the per-message construction (author `msg.u.username.unwrap_or_else(|| "unknown".to_string())`, `ts: msg.ts.secs().unwrap_or(0)`, `kind_and_body`) into `pub fn message(room: &RoomId, msg: WireMsg) -> Message` and have both `history` and `send_message` call it, with `send: SendState::Sent`.
 
 ### Pattern 3: Serializing sends per room inside TEA (D-03)
-`effect::spawn` starts one tokio task per effect (`/home/joliveira/personal-projects/rockettui/src/effect.rs:76-83`), so two effects pushed back to back would race and could land out of order. The serialization therefore has to be in the reducer: never have more than one `Effect::SendMessage` in flight per room. `pump` derives this from the vector, no extra queue type:
+`effect::spawn` starts one tokio task per effect (`~/personal-projects/rockettui/src/effect.rs:76-83`), so two effects pushed back to back would race and could land out of order. The serialization therefore has to be in the reducer: never have more than one `Effect::SendMessage` in flight per room. `pump` derives this from the vector, no extra queue type:
 ```rust
 // app/send.rs (sketch; names are Claude's discretion)
 pub fn pump(app: &mut App, room: &RoomId) {
@@ -292,7 +292,7 @@ Idempotence when step 2 races with a late first attempt: the second insert hits 
 Add one helper in `app/messages.rs`, e.g. `pub fn push_unique(app, room, msg) -> bool` (skip when any message in the room has the same `_id`) and `pub fn replace_by_id(app, room, msg) -> bool` (in-place swap). `history::on_loaded` already filters by id for the first page and the older page ([VERIFIED: src/app/history.rs:152-156 `.filter(|m| !have.contains(&m.id))` and 195-198 `.filter(|m| have.insert(m.id.clone()))`]); leave it as is. **Refinement of D-13 for Phase 5 (flag, do not lose):** "ignore if already present" is wrong when the present copy is still pending. If the DDP echo arrives while the REST response is lost (Unconfirmed), ignoring it leaves the message marked Unconfirmed forever though the server delivered it. The Phase 5 incoming path should be: id absent -> append; id present and `send == Sent` -> ignore; id present and pending -> replace with the server message (confirm it) and `pump`. Implement the helper this way now (a one-line difference) and note it for Phase 5.
 
 ### Pattern 7: Follow policy (D-05)
-Existing helper: `/home/joliveira/personal-projects/rockettui/src/app/messages.rs:156-158` `pub fn follow_newest(app: &mut App, room: &RoomId) { app.msg_views.remove(room); }`. Setting (recommended names, Claude's discretion): `follow_on_send = "always" | "if_at_bottom"`, default `"always"`, validated with the existing `Reader::one_of` exactly like `message_layout` ([VERIFIED: src/config/settings.rs:163-174 `reader.one_of(value, "message_layout", &[("compact", MessageLayout::Compact), ("two_line", MessageLayout::TwoLine)])`]); add the key to `KNOWN_KEYS` (settings.rs:102-113) or it is reported as unknown, add a `Settings` field and `Default`. "At the bottom" must be computed **before** appending the pending message: no `msg_views` entry means the default view (newest), otherwise `view.top_row >= total_rows.saturating_sub(viewport_h)` using `messages::row_starts` and `messages::viewport` (last row visible, which is stricter and more truthful than "cursor on the last message"). When not following, leave `msg_views` untouched: an append does not shift existing indices, and the in-place swap keeps them too.
+Existing helper: `~/personal-projects/rockettui/src/app/messages.rs:156-158` `pub fn follow_newest(app: &mut App, room: &RoomId) { app.msg_views.remove(room); }`. Setting (recommended names, Claude's discretion): `follow_on_send = "always" | "if_at_bottom"`, default `"always"`, validated with the existing `Reader::one_of` exactly like `message_layout` ([VERIFIED: src/config/settings.rs:163-174 `reader.one_of(value, "message_layout", &[("compact", MessageLayout::Compact), ("two_line", MessageLayout::TwoLine)])`]); add the key to `KNOWN_KEYS` (settings.rs:102-113) or it is reported as unknown, add a `Settings` field and `Default`. "At the bottom" must be computed **before** appending the pending message: no `msg_views` entry means the default view (newest), otherwise `view.top_row >= total_rows.saturating_sub(viewport_h)` using `messages::row_starts` and `messages::viewport` (last row visible, which is stricter and more truthful than "cursor on the last message"). When not following, leave `msg_views` untouched: an append does not shift existing indices, and the in-place swap keeps them too.
 
 ### Anti-Patterns to Avoid
 - **Spawning one effect per queued message at Enter time:** tasks race, order is lost. Only `pump` pushes `Effect::SendMessage`, and only when the room has no `Sending` message.
@@ -337,7 +337,7 @@ Not applicable: this is a new-capability phase, not a rename/refactor/migration.
 
 ### Pitfall 3: `Effect` or `Action` printing the body
 **What goes wrong:** `#[derive(Debug)]` on `Effect` (currently derived) leaks the text into any panic message or failed assertion; `Action` has a hand-written exhaustive `Debug`, so a new variant forces a decision but a careless arm could still print it.
-**How to avoid:** `SendText` newtype with redacting `Debug`; `Action::MessageSent` prints `MessageSent(<room>, <id>)` only (the `Message` field already redacts); `SendFailed` prints room, id, error kind. Extend the sentinel sweep in `/home/joliveira/personal-projects/rockettui/src/redaction.rs` (its header: "Every new type that holds a secret or message text must be added to `sentinel_sweep` here.") with a `SendMessage` effect, `MessageSent`, `SendFailed`, and a `Message` in each `SendState`.
+**How to avoid:** `SendText` newtype with redacting `Debug`; `Action::MessageSent` prints `MessageSent(<room>, <id>)` only (the `Message` field already redacts); `SendFailed` prints room, id, error kind. Extend the sentinel sweep in `~/personal-projects/rockettui/src/redaction.rs` (its header: "Every new type that holds a secret or message text must be added to `sentinel_sweep` here.") with a `SendMessage` effect, `MessageSent`, `SendFailed`, and a `Message` in each `SendState`.
 
 ### Pitfall 4: A 400 is mapped to "is server_url a Rocket.Chat server?"
 **What goes wrong:** `status_error` turns every unexpected 4xx into `ApiError::BadResponse` ([VERIFIED: src/api/mod.rs:101 `_ if status.is_client_error() => Some(ApiError::BadResponse),`]). On the send path almost every real failure is a 400: read-only room ("You can't send messages because the room is readonly."), muted (`You_have_been_muted`), archived (`room_is_archived`), blocked (`room_is_blocked`), oversize (`error-message-size-exceeded`), and on 8.9.1 even `error-not-allowed`, because only `unauthorized`/`forbidden` codes become 403 there; 9.0.0 maps the `error-not-allowed`/`not-allowed` family to 403 [CITED: 8.9.1 and 9.0.0 ApiClass.ts catch block; `refusalErrorCodes` in 9.0.0]. All carry `{"success":false,"error":"<text>"}` (+ `errorType`), HTTP 400.
@@ -484,7 +484,7 @@ fn session_id_prefix() -> String {
 
 ## Validation Architecture
 
-`workflow.nyquist_validation` is `true` in `/home/joliveira/personal-projects/rockettui/.planning/config.json`.
+`workflow.nyquist_validation` is `true` in `~/personal-projects/rockettui/.planning/config.json`.
 
 ### Test Framework
 | Property | Value |

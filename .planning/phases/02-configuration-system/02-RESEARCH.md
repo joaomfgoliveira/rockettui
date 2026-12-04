@@ -72,7 +72,7 @@ The riskiest parts for planning are not the TOML parsing; they are the cross-cut
 
 ## Project Constraints (from CLAUDE.md)
 
-Source: `/home/joliveira/personal-projects/rockettui/.claude/CLAUDE.md` (read this session).
+Source: `~/personal-projects/rockettui/.claude/CLAUDE.md` (read this session).
 
 - **Tech stack:** Rust, `ratatui` + `crossterm`, `tokio`, `reqwest` + `serde`, `tokio-tungstenite`, `serde` + `toml`, chosen by the author. Phase 2 adds `toml` and (discretion) `chrono`; no networking crate may be added in this phase.
 - **Architecture:** Elm/TEA: one `App` state, one `Action` enum, one channel, one reducer. Config is loaded before `App` creation and held in state; the reducer never reads files.
