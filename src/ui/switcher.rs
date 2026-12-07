@@ -202,6 +202,55 @@ mod tests {
         insta::assert_snapshot!(out);
     }
 
+    /// The coloured cells of every presence dot on the screen, as `(x, y, fg)`.
+    fn dots(app: &App) -> Vec<(u16, u16, ratatui::style::Color)> {
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).expect("backend");
+        terminal
+            .draw(|frame| crate::ui::view(frame, app))
+            .expect("draw");
+        let buffer = terminal.backend().buffer();
+        let mut found = Vec::new();
+        for y in 0..buffer.area.height {
+            for x in 0..buffer.area.width {
+                if buffer[(x, y)].symbol() == "\u{25cf}" {
+                    found.push((x, y, buffer[(x, y)].fg));
+                }
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn a_dm_in_the_switcher_has_the_same_dot_as_in_the_sidebar() {
+        use ratatui::style::Color;
+        let mut app = app_80x24();
+        crate::app::update::update(
+            &mut app,
+            crate::action::Action::PresenceChanged {
+                username: "alice".to_string(),
+                status: crate::data::Status::Busy,
+            },
+        );
+        // Closed: the sidebar's own row is the only dot.
+        let closed = dots(&app);
+        assert_eq!(closed.len(), 1);
+        assert_eq!(closed[0].2, Color::Red);
+        open(&mut app);
+        type_text(&mut app, "alice");
+        let out = render_to_string(&app, 80, 24);
+        assert!(out.contains("Switch room"), "{out}");
+        // Open: the sidebar's dot and the switcher's, both in the busy style.
+        let open_dots = dots(&app);
+        assert_eq!(open_dots.len(), 2, "{out}");
+        assert!(
+            open_dots.iter().all(|(_, _, fg)| *fg == Color::Red),
+            "{out}"
+        );
+        assert!(out.contains("\u{25cf} @alice"), "{out}");
+        insta::assert_snapshot!(out);
+    }
+
     #[test]
     fn switcher_no_match_80x24() {
         let mut app = app_80x24();

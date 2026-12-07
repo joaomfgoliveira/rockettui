@@ -4,18 +4,18 @@ expression: out
 ---
 ┌ Rooms ───────────────────┐┏ general ━━━━━━━━━━━━━━━━ Threads (gT) unread (0) ┓
 │  Unread                  │┃? alice  sample                                   ┃
-│> * #general              │┃         -> 3 replies                             ┃
-│  * &dev-team             │┃                                                  ┃
-│  * @alice                │┃                                                  ┃
+│> *   #general            │┃         -> 3 replies                             ┃
+│  *   &dev-team           │┃                                                  ┃
+│  *   @alice              │┃                                                  ┃
 │  Folders                 │┃                                                  ┃
 │  ▾ Work (1)              │┃                                                  ┃
-│      ~design-review      │┌ ? ───────────────────────────────────────────────┐
-│      +platform           ││Message                                           │
+│        ~design-review    │┌ ? ───────────────────────────────────────────────┐
+│        +platform         ││Message                                           │
 │  ▾ People (1)            ││gt  open the thread                               │
 │  Recent                  ││gf  follow or unfollow the thread                 │
-│    #random               ││gT  list this room's threads                      │
-│    &secrets [e2e]        ││gR  reply in its thread                           │
-│    #quiet                ││gq  quote it in your next message                 │
+│      #random             ││gT  list this room's threads                      │
+│      &secrets [e2e]      ││gR  reply in its thread                           │
+│      #quiet              ││gq  quote it in your next message                 │
 │                          ││+   add or remove your reaction                   │
 │                          ││gg  jump to the oldest message                    │
 │                          ││G   jump to the newest message                    │

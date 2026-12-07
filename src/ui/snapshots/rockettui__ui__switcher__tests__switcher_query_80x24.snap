@@ -4,18 +4,18 @@ expression: out
 ---
 ┏ Rooms ━━━━━━━━━━━━━━━━━━━┓┌ Messages ────────────────────────────────────────┐
 ┃  Unread ┌ Switch room ─────────────────────────────────────────────┐         │
-┃> * #gene│> dev                                                     │         │
-┃  * &dev-│ * &dev-team                                              │         │
-┃  * @alic│   ~design-review                                         │         │
+┃> *   #ge│> dev                                                     │         │
+┃  *   &de│ *   &dev-team                                            │         │
+┃  *   @al│     ~design-review                                       │         │
 ┃  Folders│                                                          │         │
 ┃  ▾ Work │                                                          │         │
-┃      ~de│                                                          │         │
-┃      +pl│                                                          │         │
+┃        ~│                                                          │         │
+┃        +│                                                          │         │
 ┃  ▾ Peopl│                                                          │         │
 ┃  Recent │                                                          │         │
-┃    #rand│                                                          │         │
-┃    &secr│                                                          │         │
-┃    #quie│                                                          │         │
+┃      #ra│                                                          │         │
+┃      &se│                                                          │         │
+┃      #qu│                                                          │         │
 ┃         └───────────────────── C-j/C-k move  Enter open  Esc close ┘         │
 ┃                          ┃│                                                  │
 ┃                          ┃│                                                  │

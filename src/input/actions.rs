@@ -308,6 +308,8 @@ pub fn name_of(action: &Action) -> Option<&'static str> {
         | Action::RtDisconnected
         | Action::RtRejected
         | Action::RtMessage(_)
+        | Action::PresenceLoaded(_)
+        | Action::PresenceChanged { .. }
         | Action::Focus(_)
         | Action::NotifyFailed
         | Action::RtSubscription { .. }
@@ -418,6 +420,11 @@ mod tests {
             Action::RtConnected,
             Action::RtDisconnected,
             Action::RtRejected,
+            Action::PresenceLoaded(vec![("alice".to_string(), crate::data::Status::Online)]),
+            Action::PresenceChanged {
+                username: "alice".to_string(),
+                status: crate::data::Status::Away,
+            },
             Action::RtSubscription {
                 room: crate::data::RoomId("r".to_string()),
                 update: crate::data::UnreadUpdate {

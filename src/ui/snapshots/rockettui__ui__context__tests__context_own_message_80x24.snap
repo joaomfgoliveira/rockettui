@@ -4,18 +4,18 @@ expression: "render_to_string(&app, 80, 24)"
 ---
 ┌ Rooms ───────────────────┐┏ general ━━━━━━━━━━━━━━━━ Threads (gT) unread (0) ┓
 │  Unread                  │┃? me  sample                                      ┃
-│> * #general              │┃                                                  ┃
-│  * &dev-team             │┃                                                  ┃
-│  * @alice                │┃                                                  ┃
+│> *   #general            │┃                                                  ┃
+│  *   &dev-team           │┃                                                  ┃
+│  *   @alice              │┃                                                  ┃
 │  Folders                 │┃                                                  ┃
 │  ▾ Work (1)              │┃                                                  ┃
-│      ~design-review      │┃                                                  ┃
-│      +platform           │┌ ? ───────────────────────────────────────────────┐
+│        ~design-review    │┃                                                  ┃
+│        +platform         │┌ ? ───────────────────────────────────────────────┐
 │  ▾ People (1)            ││Your message                                      │
 │  Recent                  ││e   edit the message                              │
-│    #random               ││dd  delete the message                            │
-│    &secrets [e2e]        ││gR  reply in its thread                           │
-│    #quiet                ││gq  quote it in your next message                 │
+│      #random             ││dd  delete the message                            │
+│      &secrets [e2e]      ││gR  reply in its thread                           │
+│      #quiet              ││gq  quote it in your next message                 │
 │                          ││+   add or remove your reaction                   │
 │                          ││gg  jump to the oldest message                    │
 │                          ││G   jump to the newest message                    │

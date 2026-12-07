@@ -7,9 +7,9 @@ use crate::app::emoji::EmojiView;
 use crate::app::input_buf::InputBuffer;
 use crate::app::{
     App, ConnState, Focus, LOCAL_AUTHOR, MAX_CMDLINE, Mode, attachments, channels, command, edit,
-    emoji, follow, help, history, image_view, jump, links, mention, open, quote, react, reactions,
-    read, realtime, results, room_info, search, send, sidebar, switcher, thread, thread_list,
-    video,
+    emoji, follow, help, history, image_view, jump, links, mention, open, presence, quote, react,
+    reactions, read, realtime, results, room_info, search, send, sidebar, switcher, thread,
+    thread_list, video,
 };
 use crate::input::key::normalize;
 use crate::input::matcher::{MAX_COUNT, Outcome};
@@ -303,6 +303,8 @@ fn reduce(app: &mut App, action: Action) {
         Action::RtDisconnected => realtime::on_disconnected(app),
         Action::RtRejected => realtime::on_rejected(app),
         Action::RtMessage(message) => realtime::on_message(app, message),
+        Action::PresenceLoaded(users) => presence::on_loaded(app, users),
+        Action::PresenceChanged { username, status } => presence::on_changed(app, username, status),
         Action::Focus(on) => app.focused = on,
         Action::NotifyFailed => super::notify::on_failed(app),
         Action::RtSubscription { room, update } => realtime::on_subscription(app, &room, update),

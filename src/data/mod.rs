@@ -25,6 +25,38 @@ pub enum RoomKind {
     DirectMessage,
 }
 
+/// The presence status of a user, as the sidebar shows it for a direct message.
+///
+/// Only the four statuses the web client has. A status word the client does not know is not a
+/// `Status` (`parse` gives `None`), so it is shown as unknown and never as offline. The `Debug`
+/// output hides the value: a status is private data, like the username it belongs to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Online,
+    Away,
+    Busy,
+    Offline,
+}
+
+impl Status {
+    /// The status named by the server's word (`online`, `away`, `busy`, `offline`), or `None`.
+    pub fn parse(word: &str) -> Option<Status> {
+        match word {
+            "online" => Some(Status::Online),
+            "away" => Some(Status::Away),
+            "busy" => Some(Status::Busy),
+            "offline" => Some(Status::Offline),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Debug for Status {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Status(..)")
+    }
+}
+
 /// The server's unread state of a room: the alert flag, the unread message count and the mention
 /// total (user mentions plus group mentions). Never computed from the messages the app holds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

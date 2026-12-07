@@ -26,6 +26,10 @@ pub const ELEMENT_PATHS: &[&str] = &[
     "sidebar.mention",
     "sidebar.thread_badge",
     "sidebar.thread_badge_mention",
+    "sidebar.presence_online",
+    "sidebar.presence_away",
+    "sidebar.presence_busy",
+    "sidebar.presence_offline",
     "sidebar.cursor",
     "sidebar.cursor_unfocused",
     "status.mode",
@@ -143,6 +147,8 @@ const MARKER_KEYS: &[&str] = &[
     "sending",
     "failed",
     "unconfirmed",
+    "presence",
+    "presence_offline",
     "bullet",
     "quote",
 ];
@@ -177,6 +183,11 @@ pub struct Markers {
     /// Drawn in place of the time of a send whose outcome is unknown: a timeout, a lost
     /// connection or a 5xx (D-07, D-18).
     pub unconfirmed: String,
+    /// The dot of a direct message whose user is online, away or busy; the colour of the
+    /// `sidebar.presence_*` element tells which.
+    pub presence: String,
+    /// The hollow dot of a direct message whose user is offline.
+    pub presence_offline: String,
     /// The bullet of an unordered list item in a message.
     pub bullet: String,
     /// The gutter of a quote in a message, drawn before every row of it.
@@ -200,6 +211,8 @@ impl Default for Markers {
             sending: "\u{2026}".to_string(),
             failed: "!".to_string(),
             unconfirmed: "?".to_string(),
+            presence: "\u{25cf}".to_string(),
+            presence_offline: "\u{25cb}".to_string(),
             bullet: "\u{2022}".to_string(),
             quote: "\u{2502}".to_string(),
         }
@@ -215,6 +228,14 @@ impl Markers {
             RoomKind::Discussion => &self.discussion,
             RoomKind::Team => &self.team,
             RoomKind::DirectMessage => &self.direct_message,
+        }
+    }
+
+    /// The dot drawn for `status`: the hollow one when offline, the solid one otherwise.
+    pub fn presence_dot(&self, status: crate::data::Status) -> &str {
+        match status {
+            crate::data::Status::Offline => &self.presence_offline,
+            _ => &self.presence,
         }
     }
 
@@ -234,6 +255,8 @@ impl Markers {
             "sending" => &mut self.sending,
             "failed" => &mut self.failed,
             "unconfirmed" => &mut self.unconfirmed,
+            "presence" => &mut self.presence,
+            "presence_offline" => &mut self.presence_offline,
             "bullet" => &mut self.bullet,
             "quote" => &mut self.quote,
             _ => return None,
@@ -258,6 +281,11 @@ pub struct Theme {
     pub sidebar_thread_badge: Style,
     /// The same badge when the user was mentioned in one of the unread threads.
     pub sidebar_thread_badge_mention: Style,
+    /// The presence dot of a direct message, one style per status.
+    pub sidebar_presence_online: Style,
+    pub sidebar_presence_away: Style,
+    pub sidebar_presence_busy: Style,
+    pub sidebar_presence_offline: Style,
     pub sidebar_cursor: Style,
     pub sidebar_cursor_unfocused: Style,
     pub status_mode: Style,
@@ -403,6 +431,10 @@ impl Default for Theme {
             sidebar_mention: plain.fg(Color::Red).add_modifier(Modifier::BOLD),
             sidebar_thread_badge: plain,
             sidebar_thread_badge_mention: plain.fg(Color::Red).add_modifier(Modifier::BOLD),
+            sidebar_presence_online: plain.fg(Color::Green),
+            sidebar_presence_away: plain.fg(Color::Yellow),
+            sidebar_presence_busy: plain.fg(Color::Red),
+            sidebar_presence_offline: plain.add_modifier(Modifier::DIM),
             sidebar_cursor: plain.add_modifier(Modifier::REVERSED),
             sidebar_cursor_unfocused: plain.add_modifier(Modifier::BOLD),
             status_mode: plain.add_modifier(Modifier::REVERSED | Modifier::BOLD),
@@ -492,6 +524,17 @@ impl Default for Theme {
 }
 
 impl Theme {
+    /// The style of the presence dot for `status`.
+    pub fn presence_style(&self, status: crate::data::Status) -> Style {
+        use crate::data::Status;
+        match status {
+            Status::Online => self.sidebar_presence_online,
+            Status::Away => self.sidebar_presence_away,
+            Status::Busy => self.sidebar_presence_busy,
+            Status::Offline => self.sidebar_presence_offline,
+        }
+    }
+
     /// The style field behind `pane.element`, or `None` for a path that is not an element.
     fn style_slot_mut(&mut self, pane: &str, element: &str) -> Option<&mut Style> {
         match (pane, element) {
@@ -502,6 +545,10 @@ impl Theme {
             ("sidebar", "mention") => Some(&mut self.sidebar_mention),
             ("sidebar", "thread_badge") => Some(&mut self.sidebar_thread_badge),
             ("sidebar", "thread_badge_mention") => Some(&mut self.sidebar_thread_badge_mention),
+            ("sidebar", "presence_online") => Some(&mut self.sidebar_presence_online),
+            ("sidebar", "presence_away") => Some(&mut self.sidebar_presence_away),
+            ("sidebar", "presence_busy") => Some(&mut self.sidebar_presence_busy),
+            ("sidebar", "presence_offline") => Some(&mut self.sidebar_presence_offline),
             ("sidebar", "cursor") => Some(&mut self.sidebar_cursor),
             ("sidebar", "cursor_unfocused") => Some(&mut self.sidebar_cursor_unfocused),
             ("status", "mode") => Some(&mut self.status_mode),
@@ -1107,8 +1154,8 @@ mod tests {
     fn every_element_is_themeable() {
         assert_eq!(
             ELEMENT_PATHS.len(),
-            83,
-            "17 chrome and border paths, the seventeen messages and thread elements, the two thread badge elements and the thread unread mark, the five help elements, the four context elements, the search match, the three results elements, the five reactions popup elements and the eleven picker elements, the four mention and channel elements the five markdown elements, the five block elements, the two table elements and the link preview element"
+            87,
+            "17 chrome and border paths, the seventeen messages and thread elements, the two thread badge elements, the four presence elements and the thread unread mark, the five help elements, the four context elements, the search match, the three results elements, the five reactions popup elements and the eleven picker elements, the four mention and channel elements the five markdown elements, the five block elements, the two table elements and the link preview element"
         );
         let mut toml = String::new();
         for (i, path) in ELEMENT_PATHS.iter().enumerate() {
@@ -1127,7 +1174,11 @@ mod tests {
             theme.sidebar_header.add_modifier,
             Modifier::BOLD | Modifier::DIM
         );
-        assert_eq!(theme.status_error.fg, Some(Color::Indexed(13)));
+        let error_at = ELEMENT_PATHS
+            .iter()
+            .position(|path| *path == "status.error")
+            .expect("status.error is an element");
+        assert_eq!(theme.status_error.fg, Some(Color::Indexed(error_at as u8)));
         assert_eq!(theme.messages_author.add_modifier, Modifier::BOLD);
         assert_eq!(theme.messages_cursor.add_modifier, Modifier::REVERSED);
         // The edited marker and the deleted line are dim unless the theme says otherwise.
@@ -1249,6 +1300,87 @@ mod tests {
             "{out:?}"
         );
         assert_eq!(theme.sidebar_thread_badge, t.sidebar_thread_badge);
+    }
+
+    #[test]
+    fn the_presence_elements_have_distinct_defaults_and_are_themeable() {
+        use crate::data::Status;
+        let t = Theme::default();
+        assert_eq!(t.presence_style(Status::Online).fg, Some(Color::Green));
+        assert_eq!(t.presence_style(Status::Away).fg, Some(Color::Yellow));
+        assert_eq!(t.presence_style(Status::Busy).fg, Some(Color::Red));
+        assert_eq!(
+            t.presence_style(Status::Offline).add_modifier,
+            Modifier::DIM
+        );
+        // A theme file that never heard of them still loads, with the defaults.
+        let (theme, out) = parse_str("[messages.body]\nfg = \"green\"\n");
+        assert!(out.is_empty(), "{out:?}");
+        assert_eq!(theme.sidebar_presence_online, t.sidebar_presence_online);
+        // A custom colour, with the rest inherited.
+        let (theme, out) = parse_str("[sidebar.presence_online]\nfg = \"cyan\"\n");
+        assert!(out.is_empty(), "{out:?}");
+        assert_eq!(theme.presence_style(Status::Online).fg, Some(Color::Cyan));
+        assert_eq!(
+            theme.presence_style(Status::Away),
+            t.presence_style(Status::Away)
+        );
+        // An invalid colour is reported with the element's key and the value.
+        let (_, out) = parse_str("[sidebar.presence_busy]\nfg = \"nope\"\n");
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(out[0].severity, Severity::Error);
+        assert!(
+            out[0]
+                .key
+                .as_deref()
+                .is_some_and(|k| k.contains("presence_busy")),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn the_presence_marker_defaults_to_a_dot_and_follows_the_marker_rules() {
+        use crate::data::Status;
+        let m = Markers::default();
+        assert_eq!(m.presence, "\u{25cf}");
+        assert_eq!(m.presence_offline, "\u{25cb}");
+        // Offline is the hollow dot; the other three share the solid one.
+        assert_eq!(m.presence_dot(Status::Offline), "\u{25cb}");
+        for status in [Status::Online, Status::Away, Status::Busy] {
+            assert_eq!(m.presence_dot(status), "\u{25cf}");
+        }
+        let (theme, out) = parse_str("[markers]\npresence = \"*\"\npresence_offline = \"o\"\n");
+        assert!(out.is_empty(), "{out:?}");
+        assert_eq!(theme.markers.presence_dot(Status::Busy), "*");
+        assert_eq!(theme.markers.presence_dot(Status::Offline), "o");
+        for key in ["presence", "presence_offline"] {
+            for bad in ["12345", "\\u001b[2J", "a\\u202eb"] {
+                let out = marker_problems(&format!("[markers]\n{key} = \"{bad}\"\n"));
+                assert_eq!(out.len(), 1, "{key} {bad}: {out:?}");
+                assert_eq!(out[0].severity, Severity::Error);
+                assert_eq!(
+                    out[0].key.as_deref(),
+                    Some(format!("markers.{key}").as_str())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_readme_theme_example_loads_without_a_problem() {
+        let readme = include_str!("../../README.md");
+        let from = readme.find("### `theme.toml`").expect("the theme section");
+        let block = readme[from..]
+            .split("```toml\n")
+            .nth(1)
+            .and_then(|rest| rest.split("```").next())
+            .expect("a toml block in it");
+        let (theme, out) = parse_str(block);
+        assert!(out.is_empty(), "{out:?}\n{block}");
+        // It really sets the presence elements it documents.
+        assert_eq!(theme.markers.presence, "*");
+        assert_eq!(theme.markers.presence_offline, "o");
+        assert_eq!(theme.sidebar_presence_online.fg, Some(Color::Cyan));
     }
 
     #[test]
@@ -1820,8 +1952,8 @@ mod tests {
         }
         let m = Markers::default();
         toml.push_str(&format!(
-            "[markers]\nfold_open = {:?}\nfold_closed = {:?}\nunread = {:?}\ncursor = {:?}\nencrypted = {:?}\nchannel = {:?}\nprivate_group = {:?}\ndiscussion = {:?}\nteam = {:?}\ndirect_message = {:?}\nsending = {:?}\nfailed = {:?}\nunconfirmed = {:?}\nbullet = {:?}\nquote = {:?}\n",
-            m.fold_open, m.fold_closed, m.unread, m.cursor, m.encrypted, m.channel, m.private_group, m.discussion, m.team, m.direct_message, m.sending, m.failed, m.unconfirmed, m.bullet, m.quote
+            "[markers]\nfold_open = {:?}\nfold_closed = {:?}\nunread = {:?}\ncursor = {:?}\nencrypted = {:?}\nchannel = {:?}\nprivate_group = {:?}\ndiscussion = {:?}\nteam = {:?}\ndirect_message = {:?}\nsending = {:?}\nfailed = {:?}\nunconfirmed = {:?}\npresence = {:?}\npresence_offline = {:?}\nbullet = {:?}\nquote = {:?}\n",
+            m.fold_open, m.fold_closed, m.unread, m.cursor, m.encrypted, m.channel, m.private_group, m.discussion, m.team, m.direct_message, m.sending, m.failed, m.unconfirmed, m.presence, m.presence_offline, m.bullet, m.quote
         ));
         let (theme, out) = parse_str(&toml);
         assert!(out.is_empty(), "{out:?}\n{toml}");

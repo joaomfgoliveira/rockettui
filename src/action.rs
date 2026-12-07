@@ -6,7 +6,7 @@
 //! `Action` carries typed, pasted and message text, so its `Debug` is written by hand and never
 //! derived (T-01-03).
 
-use crate::data::{Folder, Message, Room, RoomId, UnreadUpdate};
+use crate::data::{Folder, Message, Room, RoomId, Status, UnreadUpdate};
 use crossterm::event::KeyEvent;
 
 #[derive(Clone, PartialEq)]
@@ -426,6 +426,16 @@ pub enum Action {
     /// A new message arrived on the realtime stream, already mapped (sanitizing and the
     /// encrypted-message rule included). Its `Debug` never prints the body.
     RtMessage(Message),
+    /// The statuses the server gave for some users (the answer to the presence request), as
+    /// `(username, status)`. Users with no direct message are ignored. Its `Debug` shows only the
+    /// count.
+    PresenceLoaded(Vec<(String, Status)>),
+    /// The server reported a new status for one user (the realtime stream). Ignored for a user
+    /// with no direct message. Its `Debug` shows nothing of the user or the status.
+    PresenceChanged {
+        username: String,
+        status: Status,
+    },
     /// The terminal gained (`true`) or lost focus.
     Focus(bool),
     /// A desktop notification could not be shown.
@@ -737,6 +747,8 @@ impl std::fmt::Debug for Action {
             Action::RtDisconnected => write!(f, "RtDisconnected"),
             Action::RtRejected => write!(f, "RtRejected"),
             Action::RtMessage(message) => write!(f, "RtMessage({message:?})"),
+            Action::PresenceLoaded(users) => write!(f, "PresenceLoaded(<{} users>)", users.len()),
+            Action::PresenceChanged { .. } => write!(f, "PresenceChanged(..)"),
             Action::Focus(on) => write!(f, "Focus({on})"),
             Action::NotifyFailed => write!(f, "NotifyFailed"),
             Action::RtSubscription { room, update } => {

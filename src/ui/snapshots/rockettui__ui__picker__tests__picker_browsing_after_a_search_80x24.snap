@@ -4,18 +4,18 @@ expression: out
 ---
 ┌ Rooms ───────────────────┐┏ general ━━━━━━━━━━━━━━━━ Threads (gT) unread (0) ┓
 │  Unread                  │┃? alice  deploy finished                          ┃
-│> * #general              │┃         🎉  1                                     ┃
-│  * &dev-team             │┃                                                  ┃
-│  * @alice                │┃                                                  ┃
+│> *   #general            │┃         🎉  1                                     ┃
+│  *   &dev-team           │┃                                                  ┃
+│  *   @alice              │┃                                                  ┃
 │  Folders                 │┃                                                  ┃
 │  ▾ Work (1)              │┃                                                  ┃
-│      ~design-review      │┃                                                  ┃
-│      +platform           │┌ React ───────────────────────────────────────────┐
+│        ~design-review    │┃                                                  ┃
+│        +platform         │┌ React ───────────────────────────────────────────┐
 │  ▾ People (1)            ││/tad                                              │
 │  Recent                  ││                                                  │
-│    #random               ││Results                                           │
-│    &secrets [e2e]        ││ 🎉 [🏟️ ]                                           │
-│    #quiet                ││                                                  │
+│      #random             ││Results                                           │
+│      &secrets [e2e]      ││ 🎉 [🏟️ ]                                           │
+│      #quiet              ││                                                  │
 │                          ││                                                  │
 │                          ││                                                  │
 │                          ││                                                  │

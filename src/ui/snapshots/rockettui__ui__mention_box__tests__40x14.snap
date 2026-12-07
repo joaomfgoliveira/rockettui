@@ -4,13 +4,13 @@ expression: screen
 ---
 ┌ Rooms ───────────────────┐┌ Mention ─┐
 │  Unread                  ││@b        │
-│> * #general              ││> bob    …│
-│  * &dev-team             ││  bobby   │
-│  * @alice                ││          │
+│> *   #general            ││> bob    …│
+│  *   &dev-team           ││  bobby   │
+│  *   @alice              ││          │
 │  Folders                 ││          │
 │  ▾ Work (1)              ││          │
-│      ~design-review      ││          │
-│      +platform           │└──────────┘
+│        ~design-review    ││          │
+│        +platform         │└──────────┘
 │  ▾ People (1)            │┏ Input ━━━┓
 │  Recent                  │┃@         ┃
 └──────────────────────────┘┗━━━━━━━━━━┛

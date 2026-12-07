@@ -21,6 +21,7 @@ pub mod mention;
 pub mod messages;
 pub mod notify;
 pub mod open;
+pub mod presence;
 pub mod quote;
 pub mod react;
 pub mod reactions;
@@ -219,6 +220,9 @@ pub struct App {
     /// The user's own id, from the same answer as `own_username`: what a thread's follower list is
     /// compared with. In memory only, never drawn or logged.
     pub own_user_id: Option<String>,
+    /// The presence of the users of the direct messages (`dm-presence`). A user with no entry is
+    /// unknown, which is drawn as no dot. In memory only, cleared when the connection drops.
+    pub presence: presence::Presence,
     /// True from a follow or unfollow request until its answer, so a second press waits.
     pub follow_pending: bool,
     /// Whether the terminal has focus. True from the start: a terminal sends a focus event only
@@ -375,6 +379,7 @@ impl App {
             id_prefix: "local-".to_string(),
             own_username: None,
             own_user_id: None,
+            presence: presence::Presence::default(),
             follow_pending: false,
             focused: true,
             notified_at: HashMap::new(),

@@ -1,6 +1,7 @@
 //! Sidebar pane: section headers, foldable folders and rooms with kind glyphs and unread and
 //! encrypted markers (D-11, D-12). Every server-controlled name goes through `sanitize_line`.
 
+use crate::app::presence;
 use crate::app::sidebar::{self, SidebarRow};
 use crate::app::{App, Focus};
 use crate::data::{Room, RoomKind};
@@ -67,8 +68,9 @@ fn row_item(app: &App, row: &SidebarRow, width: usize) -> ListItem<'static> {
     }
 }
 
-/// The line of one room: the unread marker, the kind glyph, the sanitized name, the encrypted tag,
-/// the unread count and the mention badge. The sidebar and the room switcher both draw it, so the
+/// The line of one room: the unread marker, the room for the presence dot (drawn for a direct
+/// message with a known status), the kind glyph,
+/// the sanitized name, the encrypted tag, the unread count and the mention badge. The sidebar and the room switcher both draw it, so the
 /// two never differ. `width` is the columns the line may use; it only matters for an unread room,
 /// whose name is cut (with `…`) before its count and badge are.
 pub fn room_line(app: &App, room: &Room, indent: &str, width: usize) -> Line<'static> {
@@ -105,8 +107,27 @@ pub fn room_line(app: &App, room: &Room, indent: &str, width: usize) -> Line<'st
         0 => String::new(),
         n => format!(" T({})", capped(u32::try_from(n).unwrap_or(u32::MAX))),
     };
-    let prefix = format!("{indent}{unread}{glyph}");
-    let fixed = prefix.width() + tag.width() + count.width() + mention.width() + threads.width();
+    let lead = format!("{indent}{unread}");
+    // Every room reserves the room of the presence dot, whatever its kind and whether or not its
+    // status is known, so the kind glyphs of all rows start in one column. Only a direct message
+    // with a known status draws a dot. The dot comes from the theme's markers and the status
+    // (hollow when offline); the server's text never reaches it. The room is as wide as the
+    // wider of the two markers, so a status change never moves the name.
+    let slot = app
+        .theme
+        .markers
+        .presence
+        .width()
+        .max(app.theme.markers.presence_offline.width());
+    let status = presence::status_of(app, room);
+    let dot_width = slot + 1;
+    let fixed = lead.width()
+        + dot_width
+        + glyph.width()
+        + tag.width()
+        + count.width()
+        + mention.width()
+        + threads.width();
     let name = if (count.is_empty() && mention.is_empty() && threads.is_empty())
         || fixed + name.width() <= width
     {
@@ -114,7 +135,20 @@ pub fn room_line(app: &App, room: &Room, indent: &str, width: usize) -> Line<'st
     } else {
         truncate_to(&name, width.saturating_sub(fixed))
     };
-    let mut spans = vec![Span::styled(format!("{prefix}{name}{tag}{count}"), style)];
+    let mut spans = vec![Span::styled(lead, style)];
+    match status {
+        Some(status) => {
+            let dot = app.theme.markers.presence_dot(status);
+            spans.push(Span::styled(
+                dot.to_string(),
+                app.theme.presence_style(status),
+            ));
+            // Pad a marker narrower than the slot, then the space before the glyph.
+            spans.push(Span::styled(" ".repeat(slot - dot.width() + 1), style));
+        }
+        None => spans.push(Span::styled(" ".repeat(slot + 1), style)),
+    }
+    spans.push(Span::styled(format!("{glyph}{name}{tag}{count}"), style));
     if !mention.is_empty() {
         spans.push(Span::styled(mention, app.theme.sidebar_mention));
     }
@@ -277,7 +311,7 @@ mod tests {
         // Flagged with a zero count: unread, no number, no badge.
         let rows = draw_with(&mut app, "general", Unread::flag());
         let row = row_of(&rows, "general");
-        assert!(row.contains("* #general") && !row.contains('(') && !row.contains('@'));
+        assert!(row.contains("*   #general") && !row.contains('(') && !row.contains('@'));
         let rows = draw_with(
             &mut app,
             "general",
@@ -410,7 +444,7 @@ mod tests {
         let mut app = app_80x24();
         let rows = draw_threads(&mut app, "random", 1, 0);
         let row = row_of(&rows, "random");
-        assert!(row.contains("* #random T(1)"), "{row:?}");
+        assert!(row.contains("*   #random T(1)"), "{row:?}");
         let y = rows.iter().position(|r| r.contains("random")).unwrap();
         let x = u16::try_from(rows[y].chars().position(|c| c == 'r').unwrap()).unwrap();
         let terminal = draw(&app);
@@ -474,7 +508,7 @@ mod tests {
         let text = &rows[row];
         let marker = text.chars().position(|c| c == '*').expect("* marker");
         let name = text.chars().position(|c| c == 'g').expect("name start");
-        assert!(text.contains("* #general"), "{text:?}");
+        assert!(text.contains("*   #general"), "{text:?}");
         assert!(marker < name);
         let buffer = terminal.backend().buffer();
         for x in name..name + "general".len() {
@@ -529,6 +563,153 @@ mod tests {
         let text = screen_rows(&draw(&app)).join("\n");
         assert!(text.contains("\u{25b8} Work (1)"), "{text}");
         assert!(!text.contains("design-review"), "{text}");
+    }
+
+    /// Set the status of the user `name` as the reducer would.
+    fn set_status(app: &mut App, name: &str, status: crate::data::Status) {
+        crate::app::update::update(
+            app,
+            crate::action::Action::PresenceChanged {
+                username: name.to_string(),
+                status,
+            },
+        );
+    }
+
+    /// The row of the drawn sidebar that holds `needle`, and the cell of `symbol` in it, if any.
+    fn row_and_cell(
+        terminal: &Terminal<TestBackend>,
+        needle: &str,
+        symbol: &str,
+    ) -> (String, Option<ratatui::buffer::Cell>) {
+        let rows = screen_rows(terminal);
+        let y = rows
+            .iter()
+            .position(|row| row.contains(needle))
+            .unwrap_or_else(|| panic!("no row with {needle:?} in\n{}", rows.join("\n")));
+        let buffer = terminal.backend().buffer();
+        let cell = (0..buffer.area.width)
+            .map(|x| &buffer[(x, y as u16)])
+            .find(|cell| cell.symbol() == symbol)
+            .cloned();
+        (rows[y].clone(), cell)
+    }
+
+    #[test]
+    fn a_dm_shows_a_dot_in_the_style_of_its_status() {
+        use crate::data::Status;
+        // Online, away and busy share the solid dot; offline is hollow.
+        for (status, glyph, fg, dim) in [
+            (Status::Online, "\u{25cf}", Some(Color::Green), false),
+            (Status::Away, "\u{25cf}", Some(Color::Yellow), false),
+            (Status::Busy, "\u{25cf}", Some(Color::Red), false),
+            (Status::Offline, "\u{25cb}", None, true),
+        ] {
+            let mut app = app_80x24();
+            set_status(&mut app, "alice", status);
+            let (row, dot) = row_and_cell(&draw(&app), "alice", glyph);
+            assert!(
+                row.contains(&format!("{glyph} @alice")),
+                "{status:?}: {row}"
+            );
+            let dot = dot.expect("a dot");
+            assert_eq!(dot.fg, fg.unwrap_or(Color::Reset), "{status:?}");
+            assert_eq!(dot.modifier.contains(Modifier::DIM), dim, "{status:?}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_status_draws_no_dot_and_the_name_does_not_move_when_it_arrives() {
+        let app = app_80x24();
+        let (unknown, dot) = row_and_cell(&draw(&app), "alice", "\u{25cf}");
+        assert!(dot.is_none(), "{unknown}");
+        assert!(unknown.contains("  @alice"), "{unknown}");
+        let mut app = app;
+        set_status(&mut app, "alice", crate::data::Status::Online);
+        let (known, _) = row_and_cell(&draw(&app), "alice", "\u{25cf}");
+        // Columns, not byte offsets: the dot is three bytes and the placeholder one.
+        let column = |row: &str| {
+            let at = row.find("alice").expect("the name");
+            row[..at].chars().count()
+        };
+        assert_eq!(column(&unknown), column(&known));
+    }
+
+    #[test]
+    fn the_kind_glyphs_of_all_rows_start_in_one_column() {
+        let mut app = app_80x24();
+        set_status(&mut app, "alice", crate::data::Status::Online);
+        let terminal = draw(&app);
+        let column = |needle: &str| {
+            let (row, _) = row_and_cell(&terminal, needle, "\u{25cf}");
+            let at = row.find(needle).expect("the glyph and name");
+            row[..at].chars().count()
+        };
+        // The unread rows: a channel, a group and a DM with a dot.
+        assert_eq!(column("#general"), column("@alice"));
+        assert_eq!(column("&dev-team"), column("@alice"));
+        // The dot is to the left of the glyph.
+        let (row, _) = row_and_cell(&terminal, "@alice", "\u{25cf}");
+        assert!(row.find('\u{25cf}') < row.find("@alice"), "{row}");
+    }
+
+    #[test]
+    fn a_channel_has_no_dot_whatever_the_presence_map_holds() {
+        let mut app = app_80x24();
+        set_status(&mut app, "alice", crate::data::Status::Online);
+        let (row, dot) = row_and_cell(&draw(&app), "#general", "\u{25cf}");
+        assert!(dot.is_none(), "{row}");
+        assert!(row.contains("#general"), "{row}");
+        assert!(
+            row_and_cell(&draw(&app), "#general", "\u{25cb}")
+                .1
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_long_dm_name_is_cut_before_the_dot_and_the_count() {
+        let mut app = app_80x24();
+        let long = "a".repeat(40);
+        let dm = app
+            .rooms
+            .iter_mut()
+            .find(|room| room.name == "alice")
+            .expect("the DM");
+        dm.name = long.clone();
+        dm.unread.count = 5;
+        dm.unread.flagged = true;
+        set_status(&mut app, &long, crate::data::Status::Busy);
+        let (row, dot) = row_and_cell(&draw(&app), "aaaa", "\u{25cf}");
+        assert!(dot.is_some(), "{row}");
+        assert!(row.contains('\u{2026}'), "{row}");
+        assert!(row.contains("(5)"), "{row}");
+        assert!(row.contains("\u{25cf} @a"), "{row}");
+    }
+
+    #[test]
+    fn the_presence_marker_comes_from_the_theme() {
+        let config = config_from_theme("[markers]\npresence = \"x\"\npresence_offline = \"o\"\n");
+        let mut app = app_with_config(config, 28, 20);
+        set_status(&mut app, "alice", crate::data::Status::Away);
+        let (row, dot) = row_and_cell(&draw(&app), "alice", "x");
+        assert!(row.contains("x @alice"), "{row}");
+        assert_eq!(dot.expect("the marker").fg, Color::Yellow);
+        set_status(&mut app, "alice", crate::data::Status::Offline);
+        let (row, dot) = row_and_cell(&draw(&app), "alice", "o");
+        assert!(row.contains("o @alice"), "{row}");
+        assert!(
+            dot.expect("the offline marker")
+                .modifier
+                .contains(Modifier::DIM)
+        );
+    }
+
+    #[test]
+    fn sidebar_with_a_status_28x20() {
+        let mut app = app_80x24();
+        set_status(&mut app, "alice", crate::data::Status::Online);
+        insta::assert_snapshot!(draw(&app).backend());
     }
 
     #[test]
@@ -611,7 +792,7 @@ mod tests {
         let app = app_with_config(config, 28, 20);
         let rows = screen_rows(&draw(&app));
         let general = rows.iter().find(|r| r.contains("general")).expect("row");
-        assert!(general.contains("!!! #general"), "{general:?}");
+        assert!(general.contains("!!!   #general"), "{general:?}");
         let random = rows.iter().find(|r| r.contains("random")).expect("row");
         assert!(!random.contains('!'), "{random:?}");
         // The read room's glyph sits under the unread room's glyph: the placeholder is as wide as

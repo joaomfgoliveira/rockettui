@@ -1001,6 +1001,41 @@ fn fullscreen_video_notices_and_overlay_carry_no_server_text() {
 /// the search appear in no `Debug` of the member list, its actions and effect, the box, its view or
 /// its entries, and a failed request says nothing.
 #[test]
+fn presence_carries_no_names_or_statuses() {
+    use crate::data::Status;
+    let mut app = crate::test_util::app_80x24();
+    app.rooms[0].name = BODY.to_string();
+    app.rooms[0].kind = RoomKind::DirectMessage;
+    update(
+        &mut app,
+        Action::PresenceChanged {
+            username: BODY.to_string(),
+            status: Status::Busy,
+        },
+    );
+    assert_eq!(app.presence.len(), 1, "the sentinel user has a DM");
+    let shown = [
+        format!("{:?}", app.presence),
+        format!("{:?}", Status::Busy),
+        format!(
+            "{:?}",
+            Action::PresenceChanged {
+                username: BODY.to_string(),
+                status: Status::Busy,
+            }
+        ),
+        format!(
+            "{:?}",
+            Action::PresenceLoaded(vec![(BODY.to_string(), Status::Busy)])
+        ),
+    ];
+    for text in &shown {
+        no_sentinel("presence", text);
+        assert!(!text.to_lowercase().contains("busy"), "{text}");
+    }
+}
+
+#[test]
 fn mention_autocomplete_carries_no_names() {
     use crate::app::mention::{self, RoomMembers, Sigil};
     use crate::data::Member;

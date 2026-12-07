@@ -137,11 +137,17 @@ bg = "cyan"
 [border.focused]
 fg = "light-blue"
 
+[sidebar.presence_online]       # the dot beside a direct message; also presence_away,
+fg = "cyan"                     # presence_busy and presence_offline (green, yellow, red, dim)
+
 [markers]
-unread = "*"
+unread   = "*"
+presence         = "*"          # the dot of an online, away or busy DM (colour tells which)
+presence_offline = "o"          # the dot of an offline DM (default: a hollow dot)
 ```
 
-Border style and marker strings (fold, unread, encrypted, bullet, quote and so on) are set here too.
+Border style and marker strings (fold, unread, encrypted, bullet, quote, presence and so on) are
+set here too.
 
 ## Using it
 

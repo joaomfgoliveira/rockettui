@@ -129,6 +129,8 @@ pub fn on_connected(app: &mut App) {
 
 pub fn on_disconnected(app: &mut App) {
     app.rt = RtState::Reconnecting;
+    // No updates arrive while the connection is down, so a held status could only go stale.
+    super::presence::on_disconnected(app);
 }
 
 pub fn on_rejected(app: &mut App) {
