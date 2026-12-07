@@ -18,16 +18,20 @@
 - **THEN** the error screen reports the element and the value
 
 ### Requirement: Presence marker
-`theme.toml` SHALL offer the marker string `presence` in its marker table, for the dot of a direct message, defaulting to `●`. It SHALL follow the rules of the other markers: rejected when sanitizing would change it, and at most 4 columns wide. The status SHALL be told by the element's style, so an ASCII marker such as `*` still works.
+`theme.toml` SHALL offer the marker strings `presence`, defaulting to `●`, for the dot of a direct message whose user is online, away or busy, and `presence_offline`, defaulting to `○`, for an offline user. They SHALL follow the rules of the other markers: rejected when sanitizing would change them, and at most 4 columns wide. The status SHALL also be told by the element's style, so ASCII markers such as `*` and `o` still work.
 
 #### Scenario: Default
 - **WHEN** `theme.toml` has no `presence` marker
 - **THEN** the dot is `●`
 
+#### Scenario: Hollow offline default
+- **WHEN** `theme.toml` has no `presence_offline` marker
+- **THEN** an offline user's dot is `○`
+
 #### Scenario: ASCII fallback
-- **WHEN** the user sets the `presence` marker to `*`
-- **THEN** DM rows show `*` in the status's style
+- **WHEN** the user sets `presence` to `*` and `presence_offline` to `o`
+- **THEN** DM rows show `*` in the status's style, and `o` for an offline user
 
 #### Scenario: Wide marker
-- **WHEN** the `presence` marker is wider than 4 columns
+- **WHEN** the `presence` or `presence_offline` marker is wider than 4 columns
 - **THEN** the config error screen reports it

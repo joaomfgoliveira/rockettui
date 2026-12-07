@@ -16,7 +16,7 @@ DMs are listed by `room_line` in `src/ui/sidebar.rs`, which the room switcher sh
 ## Decisions
 
 ### Where the dot goes: between the kind glyph and the name
-`@ ● alice`, not replacing the `@`. The glyph says what the room is and the dot says what the person is doing; merging them would hide the kind and make a DM with unknown status look like another kind. Cost: two more columns per DM row. The placeholder for an unknown status is as wide as the dot (like the unread marker), so names stay aligned.
+`● @alice` (and `  @alice` while unknown), before the glyph and not replacing the `@`, as the author asked. The glyph says what the room is and the dot says what the person is doing; merging them would hide the kind. Every room row reserves the dot's column, not only DM rows, so the glyphs of all kinds line up (a first version reserved it for DMs only and pushed their glyph two columns right of the `#` and `+` of the rows around them). Cost: two columns of every row. The room switcher shares the row, so it gets the same. The placeholder for an unknown status is as wide as the dot (like the unread marker), so names stay aligned.
 
 ### One map on `App`, keyed by username
 `App.presence: HashMap<String, Status>`, where `Status` is `Online | Away | Busy | Offline`. Absent means unknown. DMs are named by the other user's username already (see the rooms spec), so no id mapping is needed for the sidebar. Alternative: store the status on `Room`. Rejected: the same user would later appear in message authors and autocomplete, and a room-bound field cannot serve them.
@@ -33,8 +33,8 @@ One REST call for the usernames of the open DMs seeds the map; the stream keeps 
 ### Which stream: decided by a spike, task 1
 Rocket.Chat servers differ in how they publish presence (a dedicated user-presence stream on newer servers, `stream-notify-logged` `user-status` on older ones), and in the REST endpoint for the initial fetch. This is recorded from memory, not verified. The user runs a check against the local Docker server (8.9.1 and 9.0.0) and reports the non-secret result; this section is then updated with the stream, event shape and endpoint. Nothing else in this design depends on the answer: only `src/realtime/events.rs` and `src/api` change with it. The company server is never contacted.
 
-### Theme: four elements and one marker
-`sidebar.presence_online|away|busy|offline` for colour and a `presence` marker for the glyph, default `●`. One marker with four styles, not four markers, so the ASCII fallback is a single setting and the status is told by colour alone. Accessibility trade-off: colour is the only cue; the user can set different glyphs later if wanted.
+### Theme: four elements and two markers
+`sidebar.presence_online|away|busy|offline` for colour, and two glyphs: `presence` (`●`) for online, away and busy and `presence_offline` (`○`) for offline. Offline gets its own glyph so it is told apart without colour, which also makes it recede like the web client's grey dot. Away and busy still differ from online by colour alone; a glyph for each can be added later if wanted.
 
 ### The switcher comes free
 `room_line` is shared, so the switcher shows the dot without extra work. The switcher's width budget must account for the dot.
@@ -42,10 +42,10 @@ Rocket.Chat servers differ in how they publish presence (a dedicated user-presen
 ## Risks / Trade-offs
 
 - [The stream differs between server versions] → the spike settles it on both local versions; if they differ, support both behind one event-mapping function.
-- [`●` is ambiguous-width in some terminals and may shift rows] → the width is counted through the same helper as other markers; check by eye in kitty, and the marker is configurable.
+- [`●` and `○` are ambiguous-width in some terminals and may shift rows] → the width is counted through the same helper as other markers; check by eye in kitty, and both markers are configurable.
 - [Presence for many DMs is a large request] → only the users of listed DMs are asked for; chunk the request if the list is long.
 - [Presence can lag the server] → accepted; it is as live as the web client.
 
 ## Open Questions
 
-- Should `Busy` get a different glyph by default for colour-blind users? Can be answered after the first use.
+- Should away and busy get their own glyphs too, for colour-blind users? Can be answered after the first use.
