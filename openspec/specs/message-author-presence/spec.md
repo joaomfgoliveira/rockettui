@@ -44,15 +44,15 @@ In the two-line layout the dot SHALL follow the author in the header and SHALL t
 - **THEN** the dot appears after the name and the time stays at the right edge
 
 ### Requirement: Author dots can be turned off
-A setting (see `configuration`) SHALL turn the dots after authors on or off. While it is off, no message shows a dot and no column is reserved, so every layout is exactly as it was without this capability. The setting SHALL NOT change the dots of the sidebar or the room switcher.
+A setting (see `configuration`) SHALL turn the dots after authors, and the dots of the box of people of the mention box (see `mention-autocomplete`), on or off. While it is off, no message and no entry of the box shows a dot and no column is reserved, so every layout is exactly as it was without these dots. The setting SHALL NOT change the dots of the sidebar or the room switcher.
 
 #### Scenario: Off
 - **WHEN** author dots are turned off
-- **THEN** message rows have no dot and no reserved column, and the sidebar dots stay
+- **THEN** message rows and the box of people have no dot and no reserved column, and the sidebar dots stay
 
 #### Scenario: On
 - **WHEN** author dots are on (the default)
-- **THEN** message rows draw the dots as described above
+- **THEN** message rows and the box of people draw the dots as described above
 
 ### Requirement: Which messages show a dot
 Only normal messages with a real author SHALL show a dot. System messages, deleted messages, messages not yet confirmed by the server and a message whose author is not known (the placeholder `unknown`) SHALL show none, and in the compact layout still reserve the column.
