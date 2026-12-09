@@ -189,6 +189,17 @@ pub enum OpenError {
     ExitedWithError,
 }
 
+/// The usernames whose presence is asked for. Private data: the `Debug` output shows only the
+/// count, so the derived `Debug` of `Effect` can never print a name.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Usernames(pub Vec<String>);
+
+impl std::fmt::Debug for Usernames {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Usernames(<{}>)", self.0.len())
+    }
+}
+
 /// One IO intent: a fetch, or one send attempt.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
@@ -321,6 +332,9 @@ pub enum Effect {
     /// info banner. Answers `Action::RoomInfoLoaded`; a failure answers nothing and the banner keeps
     /// what it has. Sends the room id only.
     LoadRoomInfo { room: RoomId },
+    /// Fetch the presence of the users of the direct messages with `GET users.presence`. Answers
+    /// `Action::PresenceLoaded`; a failure answers nothing and the statuses stay as they are.
+    LoadPresence(Usernames),
     /// Fetch the server's custom emojis with `GET emoji-custom.list`. Answers
     /// `Action::CustomEmojisLoaded` or `Action::CustomEmojisFailed`.
     LoadCustomEmojis,
@@ -492,6 +506,7 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
                     error: crate::video::VideoError::CannotShow,
                 },
                 Effect::LoadRoomInfo { .. }
+                | Effect::LoadPresence(_)
                 | Effect::LoadRecents
                 | Effect::SaveRecents(_)
                 | Effect::StartVideo(_) => {
@@ -746,6 +761,10 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
         },
         Effect::LoadRoomInfo { room } => match client.room_info(&room).await {
             Ok(info) => vec![Action::RoomInfoLoaded { room, info }],
+            Err(_) => Vec::new(),
+        },
+        Effect::LoadPresence(names) => match client.presence(&names.0).await {
+            Ok(users) => vec![Action::PresenceLoaded(users)],
             Err(_) => Vec::new(),
         },
         Effect::LoadCustomEmojis => match client.custom_emojis().await {
@@ -1925,6 +1944,39 @@ mod tests {
             .await;
         assert_eq!(run(Ok(client_for(&server)), effect()).await, []);
         assert_eq!(run(Err(ApiError::Client), effect()).await, []);
+    }
+
+    #[tokio::test]
+    async fn presence_effect_answers_with_the_statuses_and_is_silent_on_failure() {
+        use crate::data::Status;
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/users.presence"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(
+                include_str!("api/fixtures/users_presence.json"),
+                "application/json",
+            ))
+            .mount(&server)
+            .await;
+        let effect = || Effect::LoadPresence(Usernames(vec!["alice".to_string()]));
+        assert_eq!(
+            run(Ok(client_for(&server)), effect()).await,
+            [Action::PresenceLoaded(vec![(
+                "alice".to_string(),
+                Status::Online
+            )])]
+        );
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/users.presence"))
+            .respond_with(ResponseTemplate::new(503).set_body_raw("{}", "application/json"))
+            .mount(&server)
+            .await;
+        assert_eq!(run(Ok(client_for(&server)), effect()).await, []);
+        assert_eq!(run(Err(ApiError::Client), effect()).await, []);
+        // The names never reach the `Debug` output of the effect.
+        assert!(!format!("{:?}", effect()).contains("alice"));
     }
 
     #[tokio::test]

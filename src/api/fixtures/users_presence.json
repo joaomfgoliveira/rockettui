@@ -1,0 +1,1 @@
+{"users":[{"_id":"u-alice","name":"Alice A","status":"online","username":"alice","utcOffset":0},{"_id":"u-bob","name":"Bob B","status":"busy","username":"bob","utcOffset":1},{"_id":"u-dana","name":"Dana D","status":"away","username":"dana","utcOffset":0},{"_id":"u-eve","name":"Eve E","status":"invisible-ish","username":"eve","utcOffset":0}],"full":true,"success":true}

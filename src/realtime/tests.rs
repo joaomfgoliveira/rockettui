@@ -68,7 +68,11 @@ async fn handshake(ws: &mut Server, accept_login: bool) -> Option<(Value, Vec<Va
         json!({"msg": "result", "id": login["id"], "result": {"id": "u1", "token": "t"}}),
     )
     .await;
-    let subs = vec![read_json(ws).await, read_json(ws).await];
+    let subs = vec![
+        read_json(ws).await,
+        read_json(ws).await,
+        read_json(ws).await,
+    ];
     for sub in &subs {
         send_json(ws, json!({"msg": "ready", "subs": [sub["id"]]})).await;
     }
@@ -109,6 +113,8 @@ async fn message_frame_yields_one_rt_message_and_garbage_is_skipped() {
     assert_eq!(login["params"][0]["resume"], TOKEN);
     assert_eq!(subs[0]["name"], "stream-room-messages");
     assert_eq!(subs[0]["params"], json!(["__my_messages__", false]));
+    assert_eq!(subs[2]["name"], "stream-notify-logged");
+    assert_eq!(subs[2]["params"], json!(["user-status", false]));
     assert_eq!(subs[1]["name"], "stream-notify-user");
     assert_eq!(
         subs[1]["params"],
@@ -130,6 +136,42 @@ async fn message_frame_yields_one_rt_message_and_garbage_is_skipped() {
     }
     // Exactly one message came out of the two frames, and nothing printed the content.
     assert!(rx.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn a_user_status_frame_reaches_the_reducer_as_a_presence_change() {
+    let (listener, config) = listener().await;
+    let (tx, mut rx) = mpsc::channel(16);
+    let _handle = spawn(config, tx, fast());
+    let mut ws = accept(&listener).await;
+    handshake(&mut ws, true).await.expect("accepted");
+    assert_eq!(rx.recv().await, Some(Action::RtConnected));
+    // The shape measured on 8.9.1, then a malformed one that must change nothing.
+    send_json(
+        &mut ws,
+        json!({
+            "msg": "changed", "collection": "stream-notify-logged", "id": "x",
+            "fields": {"eventName": "user-status",
+                "args": [["u2", "alice", 3, "", "Alice", ["x"]]]}
+        }),
+    )
+    .await;
+    send_json(
+        &mut ws,
+        json!({
+            "msg": "changed", "collection": "stream-notify-logged", "id": "x",
+            "fields": {"eventName": "user-status", "args": [["u2", "alice", "busy", ""]]}
+        }),
+    )
+    .await;
+    assert_eq!(
+        rx.recv().await,
+        Some(Action::PresenceChanged {
+            username: "alice".to_string(),
+            status: crate::data::Status::Busy,
+        })
+    );
+    assert!(rx.try_recv().is_err(), "the malformed event gave nothing");
 }
 
 #[tokio::test]
@@ -430,7 +472,7 @@ async fn every_wanted_room_is_subscribed_after_login() {
     assert!(handle.set_rooms(set(&["r2", "r1"])));
     let mut ws = accept(&listener).await;
     let (_, subs) = handshake(&mut ws, true).await.expect("accepted");
-    assert_eq!(subs.len(), 2, "the two fixed streams come first");
+    assert_eq!(subs.len(), 3, "the three fixed streams come first");
     let frames = read_room_frames(&mut ws, 2).await;
     let params: Vec<&Value> = frames.iter().map(|(_, _, p)| p).collect();
     assert_eq!(params, [&delete_params("r1"), &delete_params("r2")]);
@@ -439,7 +481,7 @@ async fn every_wanted_room_is_subscribed_after_login() {
         assert!(!id.is_empty());
     }
     assert_ne!(frames[0].1, frames[1].1, "each subscription has its own id");
-    for frame in [&subs[0], &subs[1]] {
+    for frame in [&subs[0], &subs[1], &subs[2]] {
         assert_ne!(frames[0].1, frame["id"].as_str().unwrap());
     }
     assert_eq!(rx.recv().await, Some(Action::RtConnected));

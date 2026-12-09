@@ -9,6 +9,7 @@
 
 use crate::app::App;
 use crate::data::{Room, RoomKind, Status};
+use crate::effect::{Effect, Usernames};
 use std::collections::HashMap;
 use std::fmt;
 
@@ -63,6 +64,20 @@ pub fn status_of(app: &App, room: &Room) -> Option<Status> {
         return None;
     }
     app.presence.get(&room.name)
+}
+
+/// Ask the server for the statuses of the users of the direct messages. Does nothing without a
+/// direct message.
+pub fn request(app: &mut App) {
+    let names: Vec<String> = app
+        .rooms
+        .iter()
+        .filter(|room| room.kind == RoomKind::DirectMessage)
+        .map(|room| room.name.clone())
+        .collect();
+    if !names.is_empty() {
+        app.effects.push(Effect::LoadPresence(Usernames(names)));
+    }
 }
 
 /// `Action::PresenceLoaded`: keep the statuses of users that have a direct message.
@@ -211,6 +226,53 @@ mod tests {
             Action::PresenceLoaded(vec![("alice".to_string(), Status::Busy)]),
         );
         assert_eq!(status_of(&app, &app.rooms[0]), Some(Status::Busy));
+    }
+
+    fn requested(app: &mut App) -> Vec<Vec<String>> {
+        app.effects
+            .drain(..)
+            .filter_map(|effect| match effect {
+                Effect::LoadPresence(names) => Some(names.0),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn loading_the_rooms_asks_for_the_users_of_the_dms_only() {
+        let rooms = app().rooms;
+        let mut fresh = App::new(Size::new(80, 24));
+        update(&mut fresh, Action::RoomsLoaded(rooms));
+        assert_eq!(
+            requested(&mut fresh),
+            [vec!["alice".to_string(), "bob".to_string()]]
+        );
+    }
+
+    #[test]
+    fn no_dm_means_no_request() {
+        let mut app = App::new(Size::new(80, 24));
+        update(
+            &mut app,
+            Action::RoomsLoaded(vec![room("r3", "carol", RoomKind::Channel)]),
+        );
+        assert!(requested(&mut app).is_empty());
+    }
+
+    #[test]
+    fn a_reconnect_asks_again_and_the_first_connection_does_not() {
+        let mut app = app();
+        update(&mut app, Action::RtConnected);
+        assert!(
+            requested(&mut app).is_empty(),
+            "the room list asks at startup"
+        );
+        update(&mut app, Action::RtDisconnected);
+        update(&mut app, Action::RtConnected);
+        assert_eq!(
+            requested(&mut app),
+            [vec!["alice".to_string(), "bob".to_string()]]
+        );
     }
 
     #[test]

@@ -597,6 +597,36 @@ pub fn members(resp: &crate::api::wire::MembersResp) -> Vec<crate::data::Member>
         .collect()
 }
 
+/// The statuses of the `requested` users from a `users.presence` answer. A requested user the
+/// answer lists with a status word the client knows gets that status. One the answer does not list
+/// is offline, but only when the answer says it is the full list of present users; otherwise, and
+/// for a status word the client does not know, the user stays unknown. Users nobody asked for are
+/// dropped here.
+pub fn presence(
+    resp: crate::api::wire::PresenceResp,
+    requested: &[String],
+) -> Vec<(String, crate::data::Status)> {
+    use crate::data::Status;
+    let full = resp.full == Some(true);
+    let listed: std::collections::HashMap<&str, Option<Status>> = resp
+        .users
+        .iter()
+        .filter_map(|user| {
+            let name = user.username.as_deref()?;
+            Some((name, user.status.as_deref().and_then(Status::parse)))
+        })
+        .collect();
+    requested
+        .iter()
+        .filter_map(|name| match listed.get(name.as_str()) {
+            Some(Some(status)) => Some((name.clone(), *status)),
+            Some(None) => None,
+            None if full => Some((name.clone(), Status::Offline)),
+            None => None,
+        })
+        .collect()
+}
+
 pub fn custom_emojis(resp: crate::api::wire::CustomEmojiResp) -> Vec<CustomEmoji> {
     let usable = |text: &str| !text.is_empty() && !text.contains(':');
     resp.emojis

@@ -128,6 +128,24 @@ pub struct RoomInfoResp {
     pub room: WireRoom,
 }
 
+/// `GET users.presence` without parameters: the users who are not offline, as the server lists
+/// them. Untrusted: never printed (`Debug` is not derived). Only the username and the status are
+/// read.
+#[derive(Deserialize)]
+pub struct PresenceResp {
+    #[serde(default)]
+    pub users: Vec<WirePresence>,
+    /// True when `users` is the whole list of users who are present, so an absent user is offline.
+    #[serde(default)]
+    pub full: Option<bool>,
+}
+
+#[derive(Deserialize)]
+pub struct WirePresence {
+    pub username: Option<String>,
+    pub status: Option<String>,
+}
+
 #[derive(Deserialize)]
 pub struct PreferencesResp {
     pub preferences: WirePrefs,

@@ -110,7 +110,13 @@ pub fn on_subscription(app: &mut App, room: &RoomId, update: UnreadUpdate) {
 /// gap recovery: the open room refetches its newest page now and every other loaded room is marked
 /// stale. At startup no room is loaded yet, so that costs nothing.
 pub fn on_connected(app: &mut App) {
+    // After an outage the statuses were dropped (`on_disconnected`); ask for them again. At startup
+    // the room list asks for them itself.
+    let reconnected = app.rt == RtState::Reconnecting;
     app.rt = RtState::Live;
+    if reconnected {
+        super::presence::request(app);
+    }
     app.notified_at.clear();
     let loaded: Vec<RoomId> = app
         .history

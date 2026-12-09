@@ -430,6 +430,12 @@ async fn handshake<'a>(
                 json!(false),
             ],
         ),
+        // Every user's status changes; the reducer keeps only those of the users of the DMs.
+        ddp::sub_frame(
+            "sub-presence",
+            events::LOGGED_STREAM,
+            &[json!(events::USER_STATUS_EVENT), json!(false)],
+        ),
     ];
     for frame in &subs {
         conn.send(frame).await?;

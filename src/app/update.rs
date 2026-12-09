@@ -170,6 +170,7 @@ fn reduce(app: &mut App, action: Action) {
         Action::RoomsLoaded(rooms) => {
             app.rooms = rooms;
             app.conn = ConnState::Ready;
+            presence::request(app);
             sidebar::on_rows_changed(app);
             emoji::ensure_loaded(app);
         }

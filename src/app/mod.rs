@@ -439,6 +439,9 @@ impl App {
         for action in crate::data::fake::seed() {
             update::update(&mut app, action);
         }
+        // Nor presence to ask for.
+        app.effects
+            .retain(|effect| !matches!(effect, crate::effect::Effect::LoadPresence(_)));
         app
     }
 

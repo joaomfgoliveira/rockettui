@@ -51,6 +51,22 @@ impl Status {
     }
 }
 
+impl Status {
+    /// The status of a numeric code of the realtime stream: `0` offline, `1` online, `2` away,
+    /// `3` busy (Rocket.Chat's own order). Offline and online were measured on 8.9.1; away and busy
+    /// follow the server's mapping and are to be confirmed against a live server. Any other code is
+    /// `None`, so an event the client does not understand changes nothing.
+    pub fn from_code(code: i64) -> Option<Status> {
+        match code {
+            0 => Some(Status::Offline),
+            1 => Some(Status::Online),
+            2 => Some(Status::Away),
+            3 => Some(Status::Busy),
+            _ => None,
+        }
+    }
+}
+
 impl std::fmt::Debug for Status {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Status(..)")

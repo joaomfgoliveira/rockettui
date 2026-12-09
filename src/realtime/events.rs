@@ -7,7 +7,7 @@
 use crate::action::Action;
 use crate::api::map;
 use crate::api::wire::{WireMsg, WireSubDoc};
-use crate::data::{RoomId, ThreadUnreadUpdate, UnreadUpdate};
+use crate::data::{RoomId, Status, ThreadUnreadUpdate, UnreadUpdate};
 use crate::realtime::ddp::ServerFrame;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -21,6 +21,10 @@ const SUBSCRIPTIONS_SUFFIX: &str = "/subscriptions-changed";
 /// The per-room notification stream; its `<rid>/deleteMessage` event carries only `{_id}`.
 pub const ROOM_STREAM: &str = "stream-notify-room";
 pub const DELETE_SUFFIX: &str = "/deleteMessage";
+/// The stream that tells every logged-in client when a user's status changes. Its `user-status`
+/// event carries `[userId, username, code, statusText, ...]`.
+pub const LOGGED_STREAM: &str = "stream-notify-logged";
+pub const USER_STATUS_EVENT: &str = "user-status";
 
 /// What a subscription document says about the unread state. Keys the document lacks stay `None`;
 /// `None` overall means the update is about something else (the last-seen time, for example) and
@@ -74,6 +78,16 @@ pub fn action_for(frame: ServerFrame) -> Option<Action> {
             Some(Action::RtSubscription {
                 update: unread_of(&doc)?,
                 room: RoomId(doc.rid),
+            })
+        }
+        LOGGED_STREAM if event == USER_STATUS_EVENT => {
+            let entry = args.into_iter().next()?;
+            let fields = entry.as_array()?;
+            let username = fields.get(1)?.as_str().filter(|name| !name.is_empty())?;
+            let status = Status::from_code(fields.get(2)?.as_i64()?)?;
+            Some(Action::PresenceChanged {
+                username: username.to_string(),
+                status,
             })
         }
         ROOM_STREAM => {
@@ -136,6 +150,60 @@ mod tests {
             Some(Action::RtMessage(m)) => assert!(!m.body.contains("SECRET")),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn a_user_status_event_becomes_a_presence_change() {
+        // The shape measured on 8.9.1: `[id, username, code, statusText, ...]`, in a list.
+        for (code, status) in [
+            (0, Status::Offline),
+            (1, Status::Online),
+            (2, Status::Away),
+            (3, Status::Busy),
+        ] {
+            let frame = changed(
+                LOGGED_STREAM,
+                USER_STATUS_EVENT,
+                &format!(r#"[["u-alice","alice",{code},"","extra",["x"]]]"#),
+            );
+            assert_eq!(
+                action_for(frame),
+                Some(Action::PresenceChanged {
+                    username: "alice".to_string(),
+                    status,
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn unusable_user_status_events_give_none() {
+        for args in [
+            "[]",
+            r#"["not a list"]"#,
+            r#"[["u1"]]"#,
+            r#"[["u1","alice"]]"#,
+            // An empty or missing username, a code that is not a number or not known.
+            r#"[["u1","",1,""]]"#,
+            r#"[["u1",7,1,""]]"#,
+            r#"[["u1","alice","online",""]]"#,
+            r#"[["u1","alice",9,""]]"#,
+            r#"[["u1","alice",-1,""]]"#,
+        ] {
+            assert!(
+                action_for(changed(LOGGED_STREAM, USER_STATUS_EVENT, args)).is_none(),
+                "{args}"
+            );
+        }
+        // Another event of the same stream is not ours.
+        assert!(
+            action_for(changed(
+                LOGGED_STREAM,
+                "Users:NameChanged",
+                r#"[["u1","alice",1,""]]"#
+            ))
+            .is_none()
+        );
     }
 
     #[test]
