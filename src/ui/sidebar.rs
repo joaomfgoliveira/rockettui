@@ -113,14 +113,8 @@ pub fn room_line(app: &App, room: &Room, indent: &str, width: usize) -> Line<'st
     // with a known status draws a dot. The dot comes from the theme's markers and the status
     // (hollow when offline); the server's text never reaches it. The room is as wide as the
     // wider of the two markers, so a status change never moves the name.
-    let slot = app
-        .theme
-        .markers
-        .presence
-        .width()
-        .max(app.theme.markers.presence_offline.width());
     let status = presence::status_of(app, room);
-    let dot_width = slot + 1;
+    let dot_width = app.theme.presence_width();
     let fixed = lead.width()
         + dot_width
         + glyph.width()
@@ -136,18 +130,7 @@ pub fn room_line(app: &App, room: &Room, indent: &str, width: usize) -> Line<'st
         truncate_to(&name, width.saturating_sub(fixed))
     };
     let mut spans = vec![Span::styled(lead, style)];
-    match status {
-        Some(status) => {
-            let dot = app.theme.markers.presence_dot(status);
-            spans.push(Span::styled(
-                dot.to_string(),
-                app.theme.presence_style(status),
-            ));
-            // Pad a marker narrower than the slot, then the space before the glyph.
-            spans.push(Span::styled(" ".repeat(slot - dot.width() + 1), style));
-        }
-        None => spans.push(Span::styled(" ".repeat(slot + 1), style)),
-    }
+    spans.extend(app.theme.presence_cell(status, style));
     spans.push(Span::styled(format!("{glyph}{name}{tag}{count}"), style));
     if !mention.is_empty() {
         spans.push(Span::styled(mention, app.theme.sidebar_mention));

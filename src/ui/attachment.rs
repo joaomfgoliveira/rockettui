@@ -1299,7 +1299,7 @@ mod tests {
         let boxed = pane_video_box(app);
         // The pane's columns, without the sidebar and the borders.
         let row = &lines[caption + 1 + boxed.1];
-        row.chars().skip(28 + 1 + 13).take(boxed.0).collect()
+        row.chars().skip(28 + 1 + 14).take(boxed.0).collect()
     }
 
     fn set_position(app: &mut App, start_secs: u64) {

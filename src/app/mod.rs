@@ -441,7 +441,7 @@ impl App {
         }
         // Nor presence to ask for.
         app.effects
-            .retain(|effect| !matches!(effect, crate::effect::Effect::LoadPresence(_)));
+            .retain(|effect| !matches!(effect, crate::effect::Effect::LoadPresence));
         app
     }
 
@@ -572,6 +572,8 @@ impl App {
             in_thread: false,
             grouping: None,
             link_preview: self.settings.link_preview,
+            presence: &self.presence,
+            author_presence: self.settings.author_presence,
         }
     }
 

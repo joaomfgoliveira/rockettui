@@ -3,8 +3,8 @@ source: src/ui/picker.rs
 expression: out
 ---
 ┌ Rooms ───────────────────┐┏ general ━━━━━━━━━━━━━━━━ Threads (gT) unread (0) ┓
-│  Unread                  │┃? alice  deploy finished                          ┃
-│> *   #general            │┃         :ship_it: 1                              ┃
+│  Unread                  │┃? alice   deploy finished                         ┃
+│> *   #general            │┃          :ship_it: 1                             ┃
 │  *   &dev-team           │┃                                                  ┃
 │  *   @alice              │┃                                                  ┃
 │  Folders                 │┃                                                  ┃

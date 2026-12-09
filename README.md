@@ -82,6 +82,7 @@ mark_read_delay_ms       = 1500           # 0-60000, how long a room stays open 
 message_grouping_seconds = 180            # 0-3600, 0 turns grouping off
 follow_on_send           = "always"       # or "if_at_bottom"
 link_preview             = "compact"      # "off", "compact" or "normal"
+author_presence          = true           # a presence dot after each message author
 inline_images            = true
 image_max_rows           = 12             # 3-40
 animate_images           = true
@@ -137,13 +138,13 @@ bg = "cyan"
 [border.focused]
 fg = "light-blue"
 
-[sidebar.presence_online]       # the dot beside a direct message; also presence_away,
+[sidebar.presence_online]       # the dot beside a direct message and after a message author; also presence_away,
 fg = "cyan"                     # presence_busy and presence_offline (green, yellow, red, dim)
 
 [markers]
 unread   = "*"
-presence         = "*"          # the dot of an online, away or busy DM (colour tells which)
-presence_offline = "o"          # the dot of an offline DM (default: a hollow dot)
+presence         = "*"          # the dot of an online, away or busy user (colour tells which)
+presence_offline = "o"          # the dot of an offline user (default: a hollow dot)
 ```
 
 Border style and marker strings (fold, unread, encrypted, bullet, quote, presence and so on) are

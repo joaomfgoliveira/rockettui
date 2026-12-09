@@ -426,12 +426,15 @@ pub enum Action {
     /// A new message arrived on the realtime stream, already mapped (sanitizing and the
     /// encrypted-message rule included). Its `Debug` never prints the body.
     RtMessage(Message),
-    /// The statuses the server gave for some users (the answer to the presence request), as
-    /// `(username, status)`. Users with no direct message are ignored. Its `Debug` shows only the
-    /// count.
-    PresenceLoaded(Vec<(String, Status)>),
-    /// The server reported a new status for one user (the realtime stream). Ignored for a user
-    /// with no direct message. Its `Debug` shows nothing of the user or the status.
+    /// The statuses the server gave (the answer to the presence request), as `(username,
+    /// status)`, `None` for a status word the client does not know. `complete` says the list holds
+    /// every user that is present, so a user it does not name is offline. Its `Debug` shows only
+    /// the count.
+    PresenceLoaded {
+        users: Vec<(String, Option<Status>)>,
+        complete: bool,
+    },
+    /// The server reported a new status for one user (the realtime stream). Its `Debug` shows nothing of the user or the status.
     PresenceChanged {
         username: String,
         status: Status,
@@ -747,7 +750,9 @@ impl std::fmt::Debug for Action {
             Action::RtDisconnected => write!(f, "RtDisconnected"),
             Action::RtRejected => write!(f, "RtRejected"),
             Action::RtMessage(message) => write!(f, "RtMessage({message:?})"),
-            Action::PresenceLoaded(users) => write!(f, "PresenceLoaded(<{} users>)", users.len()),
+            Action::PresenceLoaded { users, .. } => {
+                write!(f, "PresenceLoaded(<{} users>)", users.len())
+            }
             Action::PresenceChanged { .. } => write!(f, "PresenceChanged(..)"),
             Action::Focus(on) => write!(f, "Focus({on})"),
             Action::NotifyFailed => write!(f, "NotifyFailed"),

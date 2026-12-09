@@ -131,6 +131,10 @@ pub struct Settings {
     pub follow_on_send: FollowOnSend,
     /// config.toml key `link_preview`: `"compact"` (default), `"normal"` or `"off"`.
     pub link_preview: LinkPreviewMode,
+    /// config.toml key `author_presence`: draw the presence dot after the author of each message
+    /// (see the `message-author-presence` spec). On by default; off draws no dot and reserves no
+    /// column. The dots of the sidebar and the room switcher are not affected.
+    pub author_presence: bool,
     /// config.toml key `inline_images`: draw image attachments inline (and fetch them) where the
     /// terminal can show images. On by default.
     pub inline_images: bool,
@@ -320,6 +324,7 @@ impl Default for Settings {
             message_grouping_seconds: DEFAULT_MESSAGE_GROUPING_SECONDS,
             follow_on_send: FollowOnSend::Always,
             link_preview: LinkPreviewMode::Compact,
+            author_presence: true,
             inline_images: true,
             animate_images: true,
             image_max_rows: DEFAULT_IMAGE_MAX_ROWS,
@@ -344,6 +349,7 @@ const KNOWN_KEYS: &[&str] = &[
     "message_grouping_seconds",
     "follow_on_send",
     "link_preview",
+    "author_presence",
     "inline_images",
     "animate_images",
     "image_max_rows",
@@ -462,6 +468,11 @@ pub fn parse(src: Option<&str>, out: &mut Vec<Problem>) -> Settings {
             settings.message_grouping_seconds =
                 u32::try_from(n).unwrap_or(settings.message_grouping_seconds);
         }
+    }
+    if let Some(value) = table.get("author_presence")
+        && let Some(on) = reader.boolean(value, "author_presence")
+    {
+        settings.author_presence = on;
     }
     if let Some(value) = table.get("inline_images")
         && let Some(on) = reader.boolean(value, "inline_images")
@@ -1289,6 +1300,22 @@ mod tests {
         assert_eq!(out[0].severity, Severity::Warning);
         assert_eq!(out[0].key.as_deref(), Some("open.movie"));
         let _ = (Image, Other);
+    }
+
+    #[test]
+    fn author_presence_setting() {
+        let (settings, out) = errors_of("");
+        assert!(out.is_empty() && settings.author_presence, "on by default");
+        let (settings, out) = errors_of("author_presence = false\n");
+        assert!(out.is_empty(), "{out:?}");
+        assert!(!settings.author_presence);
+        let (settings, out) = errors_of("author_presence = \"yes\"\n");
+        assert!(
+            settings.author_presence,
+            "an invalid value keeps the default"
+        );
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].key.as_deref(), Some("author_presence"));
     }
 
     #[test]

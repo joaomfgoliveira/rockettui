@@ -524,6 +524,38 @@ impl Default for Theme {
 }
 
 impl Theme {
+    /// The columns every row that can show a presence dot reserves before its kind glyph or its
+    /// author: the wider of the two dot markers, and one space. The same for every status, so a
+    /// status that arrives or changes never moves any text.
+    pub fn presence_width(&self) -> usize {
+        self.markers
+            .presence
+            .width()
+            .max(self.markers.presence_offline.width())
+            + 1
+    }
+
+    /// The `presence_width` columns of one row: the dot of `status` in its style, or blanks for
+    /// `None`; blanks and the padding are drawn in `blank`.
+    pub fn presence_cell(
+        &self,
+        status: Option<crate::data::Status>,
+        blank: Style,
+    ) -> Vec<ratatui::text::Span<'static>> {
+        use ratatui::text::Span;
+        let total = self.presence_width();
+        match status {
+            Some(status) => {
+                let dot = self.markers.presence_dot(status);
+                vec![
+                    Span::styled(dot.to_string(), self.presence_style(status)),
+                    Span::styled(" ".repeat(total - dot.width()), blank),
+                ]
+            }
+            None => vec![Span::styled(" ".repeat(total), blank)],
+        }
+    }
+
     /// The style of the presence dot for `status`.
     pub fn presence_style(&self, status: crate::data::Status) -> Style {
         use crate::data::Status;
@@ -1336,6 +1368,29 @@ mod tests {
                 .is_some_and(|k| k.contains("presence_busy")),
             "{out:?}"
         );
+    }
+
+    #[test]
+    fn the_presence_cell_is_as_wide_as_the_wider_marker_plus_a_space_for_every_status() {
+        use crate::data::Status;
+        let mut theme = Theme::default();
+        assert_eq!(theme.presence_width(), 2);
+        theme.markers.presence = "[x]".to_string();
+        theme.markers.presence_offline = "o".to_string();
+        assert_eq!(theme.presence_width(), 4);
+        let width = |spans: Vec<ratatui::text::Span<'_>>| -> usize {
+            spans.iter().map(|s| s.content.width()).sum()
+        };
+        for status in [Status::Online, Status::Away, Status::Busy, Status::Offline] {
+            assert_eq!(
+                width(theme.presence_cell(Some(status), Style::default())),
+                4
+            );
+        }
+        assert_eq!(width(theme.presence_cell(None, Style::default())), 4);
+        let online = theme.presence_cell(Some(Status::Online), Style::default());
+        assert_eq!(online[0].content, "[x]");
+        assert_eq!(online[0].style, theme.presence_style(Status::Online));
     }
 
     #[test]

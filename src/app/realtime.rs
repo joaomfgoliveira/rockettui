@@ -873,7 +873,7 @@ mod tests {
         );
         let screen = render_to_string(&app, 80, 24);
         assert!(screen.contains("second thoughts (edited)"), "{screen}");
-        assert!(screen.contains("alice  message deleted"), "{screen}");
+        assert!(screen.contains("alice   message deleted"), "{screen}");
         assert!(!screen.contains("body of m1"), "{screen}");
         assert!(screen.contains("body of m2"), "{screen}");
     }

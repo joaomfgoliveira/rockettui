@@ -1,39 +1,57 @@
-//! Presence of the people in the user's direct messages (`dm-presence`).
+//! Presence of the users the server tells us about (`dm-presence`, `message-author-presence`).
 //!
-//! One map from username to `Status`. A user with no entry is unknown and is drawn with no dot,
-//! never as offline. Only users that have a direct message are kept, so a change the server
-//! reports for anyone else is dropped. The map lives in memory, is cleared when the connection
-//! drops (no update can arrive then, so any held status could only go stale) and is filled again
-//! after the reconnect. Usernames and statuses are private data: nothing here logs them and the
-//! `Debug` output shows only a count.
+//! One map from username to what the server said. A user with no entry is unknown and is drawn
+//! with no dot, never as offline, unless the last answer was the complete list of present users:
+//! then a user it did not name is offline. A user the server listed with a status word the client
+//! does not know has an entry with no status, and stays unknown. The map lives in memory, is
+//! cleared when the connection drops (no update can arrive then, so any held status could only go
+//! stale) and is filled again after the reconnect. Usernames and statuses are private data:
+//! nothing here logs them and the `Debug` output shows only a count.
 
 use crate::app::App;
 use crate::data::{Room, RoomKind, Status};
-use crate::effect::{Effect, Usernames};
+use crate::effect::Effect;
 use std::collections::HashMap;
 use std::fmt;
 
 /// The statuses known so far, keyed by username.
 #[derive(Default, Clone, PartialEq)]
 pub struct Presence {
-    by_user: HashMap<String, Status>,
+    /// `None`: listed by the server with a status word the client does not know.
+    by_user: HashMap<String, Option<Status>>,
+    /// The last answer was the complete list of present users.
+    complete: bool,
 }
 
 impl Presence {
-    /// The status of `username`, or `None` when it is unknown.
+    /// The status of `username`: what the server said, offline when the complete list does not
+    /// name them, and `None` (unknown) otherwise.
     pub fn get(&self, username: &str) -> Option<Status> {
-        self.by_user.get(username).copied()
+        match self.by_user.get(username) {
+            Some(status) => *status,
+            None if self.complete => Some(Status::Offline),
+            None => None,
+        }
     }
 
-    fn set(&mut self, username: String, status: Status) {
-        self.by_user.insert(username, status);
+    /// A presence holding `users`, for tests of the code that draws it.
+    #[cfg(test)]
+    pub fn with(users: &[(&str, Status)], complete: bool) -> Self {
+        Presence {
+            by_user: users
+                .iter()
+                .map(|(name, status)| (name.to_string(), Some(*status)))
+                .collect(),
+            complete,
+        }
     }
 
     fn clear(&mut self) {
         self.by_user.clear();
+        self.complete = false;
     }
 
-    /// The number of users with a known status.
+    /// The number of users with an entry.
     pub fn len(&self) -> usize {
         self.by_user.len()
     }
@@ -49,14 +67,6 @@ impl fmt::Debug for Presence {
     }
 }
 
-/// True when the user has a direct message with `username`. A direct message is named by the
-/// other user's username.
-fn has_dm(app: &App, username: &str) -> bool {
-    app.rooms
-        .iter()
-        .any(|room| room.kind == RoomKind::DirectMessage && room.name == username)
-}
-
 /// The status a direct message shows: its other user's, or `None` for another kind of room or an
 /// unknown status.
 pub fn status_of(app: &App, room: &Room) -> Option<Status> {
@@ -66,34 +76,20 @@ pub fn status_of(app: &App, room: &Room) -> Option<Status> {
     app.presence.get(&room.name)
 }
 
-/// Ask the server for the statuses of the users of the direct messages. Does nothing without a
-/// direct message.
+/// Ask the server for the statuses of its users.
 pub fn request(app: &mut App) {
-    let names: Vec<String> = app
-        .rooms
-        .iter()
-        .filter(|room| room.kind == RoomKind::DirectMessage)
-        .map(|room| room.name.clone())
-        .collect();
-    if !names.is_empty() {
-        app.effects.push(Effect::LoadPresence(Usernames(names)));
-    }
+    app.effects.push(Effect::LoadPresence);
 }
 
-/// `Action::PresenceLoaded`: keep the statuses of users that have a direct message.
-pub fn on_loaded(app: &mut App, users: Vec<(String, Status)>) {
-    for (username, status) in users {
-        if has_dm(app, &username) {
-            app.presence.set(username, status);
-        }
-    }
+/// `Action::PresenceLoaded`: the answer replaces what is known.
+pub fn on_loaded(app: &mut App, users: Vec<(String, Option<Status>)>, complete: bool) {
+    app.presence.by_user = users.into_iter().collect();
+    app.presence.complete = complete;
 }
 
-/// `Action::PresenceChanged`: update one user, unless nobody has a direct message with them.
+/// `Action::PresenceChanged`: update one user.
 pub fn on_changed(app: &mut App, username: String, status: Status) {
-    if has_dm(app, &username) {
-        app.presence.set(username, status);
-    }
+    app.presence.by_user.insert(username, Some(status));
 }
 
 /// `Action::RtDisconnected`: forget every status.
@@ -174,34 +170,78 @@ mod tests {
     }
 
     #[test]
-    fn a_change_for_a_user_with_no_dm_is_ignored() {
+    fn a_change_for_a_user_with_no_dm_is_kept() {
         let mut app = app();
         changed(&mut app, "stranger", Status::Online);
-        assert!(app.presence.is_empty());
+        assert_eq!(app.presence.get("stranger"), Some(Status::Online));
     }
 
     #[test]
     fn a_channel_never_has_a_status() {
         let mut app = app();
         changed(&mut app, "carol", Status::Online);
-        assert!(app.presence.is_empty());
         assert_eq!(status_of(&app, &app.rooms[2]), None);
     }
 
-    #[test]
-    fn a_loaded_batch_keeps_only_users_with_a_dm() {
-        let mut app = app();
+    fn loaded(app: &mut App, users: &[(&str, Option<Status>)], complete: bool) {
         update(
-            &mut app,
-            Action::PresenceLoaded(vec![
-                ("alice".to_string(), Status::Away),
-                ("bob".to_string(), Status::Offline),
-                ("stranger".to_string(), Status::Online),
-            ]),
+            app,
+            Action::PresenceLoaded {
+                users: users.iter().map(|(n, s)| (n.to_string(), *s)).collect(),
+                complete,
+            },
         );
-        assert_eq!(app.presence.len(), 2);
+    }
+
+    #[test]
+    fn a_loaded_batch_keeps_everyone_listed() {
+        let mut app = app();
+        loaded(
+            &mut app,
+            &[
+                ("alice", Some(Status::Away)),
+                ("bob", Some(Status::Offline)),
+                ("stranger", Some(Status::Online)),
+            ],
+            false,
+        );
+        assert_eq!(app.presence.len(), 3);
         assert_eq!(status_of(&app, &app.rooms[0]), Some(Status::Away));
         assert_eq!(status_of(&app, &app.rooms[1]), Some(Status::Offline));
+        assert_eq!(app.presence.get("stranger"), Some(Status::Online));
+    }
+
+    #[test]
+    fn a_user_the_list_does_not_name_is_offline_only_when_the_list_is_complete() {
+        let mut app = app();
+        loaded(&mut app, &[("alice", Some(Status::Online))], false);
+        assert_eq!(app.presence.get("bob"), None);
+        loaded(&mut app, &[("alice", Some(Status::Online))], true);
+        assert_eq!(app.presence.get("bob"), Some(Status::Offline));
+        assert_eq!(app.presence.get("alice"), Some(Status::Online));
+    }
+
+    #[test]
+    fn a_status_word_the_client_does_not_know_stays_unknown_even_in_a_complete_list() {
+        let mut app = app();
+        loaded(&mut app, &[("alice", None)], true);
+        assert_eq!(app.presence.get("alice"), None);
+    }
+
+    #[test]
+    fn a_new_answer_replaces_the_old_one() {
+        let mut app = app();
+        loaded(&mut app, &[("alice", Some(Status::Online))], true);
+        loaded(&mut app, &[("bob", Some(Status::Busy))], false);
+        assert_eq!(app.presence.get("alice"), None);
+        assert_eq!(app.presence.get("bob"), Some(Status::Busy));
+    }
+
+    #[test]
+    fn the_row_context_carries_the_apps_presence() {
+        let mut app = app();
+        changed(&mut app, "alice", Status::Away);
+        assert_eq!(app.row_ctx(&[]).presence.get("alice"), Some(Status::Away));
     }
 
     #[test]
@@ -209,9 +249,14 @@ mod tests {
         let mut app = app();
         changed(&mut app, "alice", Status::Online);
         changed(&mut app, "bob", Status::Away);
+        loaded(&mut app, &[], true);
         update(&mut app, Action::RtDisconnected);
         assert!(app.presence.is_empty());
-        assert_eq!(status_of(&app, &app.rooms[0]), None);
+        assert_eq!(
+            status_of(&app, &app.rooms[0]),
+            None,
+            "complete is forgotten too"
+        );
     }
 
     #[test]
@@ -221,58 +266,43 @@ mod tests {
         update(&mut app, Action::RtDisconnected);
         update(&mut app, Action::RtConnected);
         assert_eq!(status_of(&app, &app.rooms[0]), None);
-        update(
-            &mut app,
-            Action::PresenceLoaded(vec![("alice".to_string(), Status::Busy)]),
-        );
+        loaded(&mut app, &[("alice", Some(Status::Busy))], true);
         assert_eq!(status_of(&app, &app.rooms[0]), Some(Status::Busy));
     }
 
-    fn requested(app: &mut App) -> Vec<Vec<String>> {
+    fn requests(app: &mut App) -> usize {
         app.effects
             .drain(..)
-            .filter_map(|effect| match effect {
-                Effect::LoadPresence(names) => Some(names.0),
-                _ => None,
-            })
-            .collect()
+            .filter(|effect| matches!(effect, Effect::LoadPresence))
+            .count()
     }
 
     #[test]
-    fn loading_the_rooms_asks_for_the_users_of_the_dms_only() {
+    fn loading_the_rooms_asks_for_the_statuses() {
         let rooms = app().rooms;
         let mut fresh = App::new(Size::new(80, 24));
         update(&mut fresh, Action::RoomsLoaded(rooms));
-        assert_eq!(
-            requested(&mut fresh),
-            [vec!["alice".to_string(), "bob".to_string()]]
-        );
+        assert_eq!(requests(&mut fresh), 1);
     }
 
     #[test]
-    fn no_dm_means_no_request() {
+    fn with_no_dm_the_statuses_are_still_asked_for() {
         let mut app = App::new(Size::new(80, 24));
         update(
             &mut app,
             Action::RoomsLoaded(vec![room("r3", "carol", RoomKind::Channel)]),
         );
-        assert!(requested(&mut app).is_empty());
+        assert_eq!(requests(&mut app), 1);
     }
 
     #[test]
     fn a_reconnect_asks_again_and_the_first_connection_does_not() {
         let mut app = app();
         update(&mut app, Action::RtConnected);
-        assert!(
-            requested(&mut app).is_empty(),
-            "the room list asks at startup"
-        );
+        assert_eq!(requests(&mut app), 0, "the room list asks at startup");
         update(&mut app, Action::RtDisconnected);
         update(&mut app, Action::RtConnected);
-        assert_eq!(
-            requested(&mut app),
-            [vec!["alice".to_string(), "bob".to_string()]]
-        );
+        assert_eq!(requests(&mut app), 1);
     }
 
     #[test]
@@ -287,7 +317,10 @@ mod tests {
                 username: "alice".to_string(),
                 status: Status::Busy,
             },
-            Action::PresenceLoaded(vec![("alice".to_string(), Status::Busy)]),
+            Action::PresenceLoaded {
+                users: vec![("alice".to_string(), Some(Status::Busy))],
+                complete: true,
+            },
         );
         assert!(!shown.contains("alice"), "{shown}");
         assert!(!shown.to_lowercase().contains("busy"), "{shown}");

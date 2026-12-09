@@ -1035,15 +1035,15 @@ impl Client {
         Ok(map::info_of(&resp.room))
     }
 
-    /// The statuses of `usernames` with `GET users.presence`, one request without parameters whose
-    /// answer is cut down to the users asked about (see `map::presence`). Sends no text, room or
-    /// user. Any error means the statuses are not known and the caller keeps what it has.
+    /// The statuses of the users the server lists as present with `GET users.presence`, one
+    /// request without parameters (see `map::presence`), and whether the list is complete. Sends
+    /// no text, room or user. Any error means the statuses are not known and the caller keeps what
+    /// it has.
     pub async fn presence(
         &self,
-        usernames: &[String],
-    ) -> Result<Vec<(String, crate::data::Status)>, ApiError> {
+    ) -> Result<(Vec<(String, Option<crate::data::Status>)>, bool), ApiError> {
         let resp: wire::PresenceResp = self.get_json("users.presence", &[]).await?;
-        Ok(map::presence(resp, usernames))
+        Ok(map::presence(resp))
     }
 
     /// The server's custom emojis with `GET emoji-custom.list`: one request for the whole list. Any
@@ -1729,12 +1729,8 @@ mod tests {
     /// An 8.9.1 `users.presence` answer in the shape the probe measured, with fake users.
     const PRESENCE: &str = include_str!("fixtures/users_presence.json");
 
-    fn names(list: &[&str]) -> Vec<String> {
-        list.iter().map(|name| name.to_string()).collect()
-    }
-
     #[tokio::test]
-    async fn presence_asks_with_the_users_token_and_keeps_only_the_users_asked_about() {
+    async fn presence_asks_with_the_users_token_and_returns_everyone_listed() {
         use crate::data::Status;
         let server = MockServer::start().await;
         Mock::given(method("GET"))
@@ -1747,24 +1743,22 @@ mod tests {
             .expect(1)
             .mount(&server)
             .await;
-        // alice and bob are listed, carol is not (offline), eve has a status word we do not know,
-        // and dana is listed but nobody asked about her.
-        let got = client_for(&server)
-            .presence(&names(&["alice", "bob", "carol", "eve"]))
-            .await
-            .expect("statuses");
+        // eve has a status word we do not know: listed, status unknown.
+        let (users, complete) = client_for(&server).presence().await.expect("statuses");
+        assert!(complete);
         assert_eq!(
-            got,
+            users,
             [
-                ("alice".to_string(), Status::Online),
-                ("bob".to_string(), Status::Busy),
-                ("carol".to_string(), Status::Offline),
+                ("alice".to_string(), Some(Status::Online)),
+                ("bob".to_string(), Some(Status::Busy)),
+                ("dana".to_string(), Some(Status::Away)),
+                ("eve".to_string(), None),
             ]
         );
     }
 
     #[tokio::test]
-    async fn a_user_who_is_not_listed_is_offline_only_when_the_list_is_full() {
+    async fn a_list_without_the_full_flag_is_not_complete() {
         let server = MockServer::start().await;
         mount_ok(
             &server,
@@ -1772,31 +1766,22 @@ mod tests {
             r#"{"users":[{"username":"alice","status":"online"}],"success":true}"#,
         )
         .await;
-        let got = client_for(&server)
-            .presence(&names(&["alice", "bob"]))
-            .await
-            .expect("statuses");
-        assert_eq!(got, [("alice".to_string(), crate::data::Status::Online)]);
+        let (users, complete) = client_for(&server).presence().await.expect("statuses");
+        assert!(!complete);
+        assert_eq!(
+            users,
+            [("alice".to_string(), Some(crate::data::Status::Online))]
+        );
     }
 
     #[tokio::test]
     async fn presence_errors_leave_the_statuses_unknown() {
         let server = MockServer::start().await;
         mount_status(&server, "users.presence", 500).await;
-        assert!(
-            client_for(&server)
-                .presence(&names(&["alice"]))
-                .await
-                .is_err()
-        );
+        assert!(client_for(&server).presence().await.is_err());
         let server = MockServer::start().await;
         mount_ok(&server, "users.presence", "not json").await;
-        assert!(
-            client_for(&server)
-                .presence(&names(&["alice"]))
-                .await
-                .is_err()
-        );
+        assert!(client_for(&server).presence().await.is_err());
     }
 
     #[tokio::test]

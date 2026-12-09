@@ -234,6 +234,9 @@ fn kind_and_body(msg: &WireMsg) -> (MessageKind, String) {
     (MessageKind::Normal, body)
 }
 
+/// The author of a message the server gave no username for. Not a user: it has no presence.
+pub const UNKNOWN_AUTHOR: &str = "unknown";
+
 /// One wire message as a domain `Message` of `room`: the author is `u.username` or `unknown`, `ts`
 /// is whole seconds or 0 for an unparsable date, and the body follows `kind_and_body`. The one
 /// per-message mapper: history uses it for every message and `chat.sendMessage` for its answer.
@@ -279,7 +282,7 @@ pub fn message(room: &RoomId, msg: WireMsg) -> Message {
     Message {
         id: msg.id,
         room_id: room.clone(),
-        author: msg.u.username.unwrap_or_else(|| "unknown".to_string()),
+        author: msg.u.username.unwrap_or_else(|| UNKNOWN_AUTHOR.to_string()),
         ts: msg.ts.secs().unwrap_or(0),
         body,
         kind,
@@ -597,34 +600,25 @@ pub fn members(resp: &crate::api::wire::MembersResp) -> Vec<crate::data::Member>
         .collect()
 }
 
-/// The statuses of the `requested` users from a `users.presence` answer. A requested user the
-/// answer lists with a status word the client knows gets that status. One the answer does not list
-/// is offline, but only when the answer says it is the full list of present users; otherwise, and
-/// for a status word the client does not know, the user stays unknown. Users nobody asked for are
-/// dropped here.
+/// Every user a `users.presence` answer lists, with the status the client reads from the word:
+/// `None` for a word it does not know, which stays unknown and is never taken for offline. The
+/// flag says the answer is the full list of present users, so a user it does not name is offline.
 pub fn presence(
     resp: crate::api::wire::PresenceResp,
-    requested: &[String],
-) -> Vec<(String, crate::data::Status)> {
+) -> (Vec<(String, Option<crate::data::Status>)>, bool) {
     use crate::data::Status;
-    let full = resp.full == Some(true);
-    let listed: std::collections::HashMap<&str, Option<Status>> = resp
+    let users = resp
         .users
         .iter()
         .filter_map(|user| {
-            let name = user.username.as_deref()?;
-            Some((name, user.status.as_deref().and_then(Status::parse)))
+            let name = user.username.as_deref().filter(|n| !n.is_empty())?;
+            Some((
+                name.to_string(),
+                user.status.as_deref().and_then(Status::parse),
+            ))
         })
         .collect();
-    requested
-        .iter()
-        .filter_map(|name| match listed.get(name.as_str()) {
-            Some(Some(status)) => Some((name.clone(), *status)),
-            Some(None) => None,
-            None if full => Some((name.clone(), Status::Offline)),
-            None => None,
-        })
-        .collect()
+    (users, resp.full == Some(true))
 }
 
 pub fn custom_emojis(resp: crate::api::wire::CustomEmojiResp) -> Vec<CustomEmoji> {
@@ -762,7 +756,7 @@ pub fn thread_rows(threads: Vec<WireMsg>) -> Vec<ThreadRow> {
             };
             ThreadRow {
                 id: msg.id,
-                author: msg.u.username.unwrap_or_else(|| "unknown".to_string()),
+                author: msg.u.username.unwrap_or_else(|| UNKNOWN_AUTHOR.to_string()),
                 first_line: msg
                     .msg
                     .lines()

@@ -196,6 +196,8 @@ mod tests {
             in_thread: false,
             grouping: None,
             link_preview: mode,
+            presence: &crate::app::presence::Presence::default(),
+            author_presence: true,
         };
         text_of(&rows(msg, width, &ctx))
     }

@@ -526,4 +526,15 @@ mod tests {
             .expect("second row");
         assert_ne!(buffer[(x, other as u16)].bg, Color::Rgb(0x33, 0x44, 0x55));
     }
+
+    #[test]
+    fn a_search_result_shows_the_dot_of_its_author() {
+        let mut app = app_80x24();
+        open(&mut app, 2);
+        app.presence =
+            crate::app::presence::Presence::with(&[("alice", crate::data::Status::Away)], false);
+        let out = render_to_string(&app, 80, 24);
+        assert!(out.contains("22:13 alice \u{25cf}"), "{out}");
+        insta::assert_snapshot!(out);
+    }
 }

@@ -308,7 +308,7 @@ pub fn name_of(action: &Action) -> Option<&'static str> {
         | Action::RtDisconnected
         | Action::RtRejected
         | Action::RtMessage(_)
-        | Action::PresenceLoaded(_)
+        | Action::PresenceLoaded { .. }
         | Action::PresenceChanged { .. }
         | Action::Focus(_)
         | Action::NotifyFailed
@@ -420,7 +420,10 @@ mod tests {
             Action::RtConnected,
             Action::RtDisconnected,
             Action::RtRejected,
-            Action::PresenceLoaded(vec![("alice".to_string(), crate::data::Status::Online)]),
+            Action::PresenceLoaded {
+                users: vec![("alice".to_string(), Some(crate::data::Status::Online))],
+                complete: true,
+            },
             Action::PresenceChanged {
                 username: "alice".to_string(),
                 status: crate::data::Status::Away,

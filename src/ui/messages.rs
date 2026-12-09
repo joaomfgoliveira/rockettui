@@ -637,12 +637,12 @@ mod tests {
         let terminal = render_pane(&app);
         let buffer = terminal.backend().buffer();
         for y in 1..=18u16 {
-            assert_eq!(buffer[(12, y)].symbol(), " ", "row {y} x=12");
             assert_eq!(buffer[(13, y)].symbol(), " ", "row {y} x=13");
-            assert_ne!(buffer[(14, y)].symbol().trim(), "", "row {y} x=14");
+            assert_eq!(buffer[(14, y)].symbol(), " ", "row {y} x=14");
+            assert_ne!(buffer[(15, y)].symbol().trim(), "", "row {y} x=15");
         }
         let text = all_text(&terminal);
-        assert!(text.contains("dave   I'll take a look"), "{text}");
+        assert!(text.contains("dave    I'll take a look"), "{text}");
     }
 
     #[test]
@@ -676,7 +676,7 @@ mod tests {
         let terminal = render_pane(&app);
         let text = all_text(&terminal);
         assert!(
-            text.contains("firstname.lastname.contractor.e\u{2026}"),
+            text.contains("firstname.lastname.contractor.\u{2026}"),
             "{text}"
         );
         let buffer = terminal.backend().buffer();
@@ -796,7 +796,11 @@ mod tests {
         let terminal = render_pane(&app);
         let text = all_text(&terminal);
         assert!(text.contains("* joined the room"), "{text}");
-        assert!(text.contains("[attachment: report.pdf]"), "{text}");
+        // The two columns of the dot make the bracket wrap in this narrow pane.
+        assert!(
+            text.contains("[attachment:") && text.contains("report.pdf]"),
+            "{text}"
+        );
         assert!(text.contains("[encrypted message]"), "{text}");
         // The system line is dim, author included, and not bold.
         let (y, row) = (0..20u16)
@@ -949,7 +953,7 @@ mod tests {
         for needle in ["\u{2026}", "!", "?"] {
             assert!(text.contains(needle), "{needle}: {text}");
         }
-        assert_state_styles(&terminal, 14);
+        assert_state_styles(&terminal, 15);
         insta::assert_snapshot!(terminal.backend());
     }
 
@@ -993,11 +997,11 @@ mod tests {
             );
         }
         assert_eq!(
-            buffer[(14, 5)].fg,
+            buffer[(15, 5)].fg,
             Color::Red,
             "failed style under the cursor"
         );
-        assert!(!buffer[(14, 6)].modifier.contains(Modifier::REVERSED));
+        assert!(!buffer[(15, 6)].modifier.contains(Modifier::REVERSED));
     }
 
     // ---- search highlighting ----
@@ -2227,5 +2231,89 @@ mod tests {
         );
         press(&mut app, "gi");
         assert_eq!(view(&app, &general()).cursor, before);
+    }
+
+    fn with_statuses(app: &mut App) {
+        use crate::data::Status;
+        app.presence = crate::app::presence::Presence::with(
+            &[
+                ("alice", Status::Online),
+                ("bob", Status::Busy),
+                ("carol", Status::Away),
+                ("dave", Status::Offline),
+            ],
+            false,
+        );
+    }
+
+    #[test]
+    fn authors_show_their_status_dots_compact_52x20() {
+        let mut app = open_general_80x25();
+        with_statuses(&mut app);
+        let terminal = render_pane(&app);
+        let text = all_text(&terminal);
+        for dot in ["alice \u{25cf}", "bob   \u{25cf}", "dave  \u{25cb}"] {
+            assert!(text.contains(dot), "{dot}: {text}");
+        }
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn authors_show_their_status_dots_two_line_52x20() {
+        let mut app = with_banner(wrap::MessageLayout::TwoLine, "Sprint 42", "Freeze Thursday");
+        with_statuses(&mut app);
+        let terminal = render_pane(&app);
+        let text = all_text(&terminal);
+        assert!(text.contains("bob \u{25cf}"), "{text}");
+        assert!(text.contains("carol \u{25cf}"), "{text}");
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn a_status_arriving_moves_no_text_and_adds_no_row() {
+        let plain = open_general_80x25();
+        let mut with = open_general_80x25();
+        with_statuses(&mut with);
+        let blank = |s: String| s.replace(['\u{25cf}', '\u{25cb}'], " ");
+        for y in 0..20u16 {
+            assert_eq!(
+                blank(row_text(&render_pane(&with), y)),
+                row_text(&render_pane(&plain), y),
+                "row {y}"
+            );
+        }
+        assert_eq!(
+            view(&with, &general()).cursor,
+            view(&plain, &general()).cursor
+        );
+    }
+
+    #[test]
+    fn a_live_status_change_redraws_the_dots_and_moves_nothing() {
+        use crate::action::Action;
+        use crate::data::Status;
+        let mut app = open_general_80x25();
+        crate::app::update::update(
+            &mut app,
+            Action::PresenceChanged {
+                username: "alice".to_string(),
+                status: Status::Online,
+            },
+        );
+        let before = all_text(&render_pane(&app));
+        let cursor = view(&app, &general()).cursor;
+        assert!(before.contains("alice \u{25cf}"), "{before}");
+        crate::app::update::update(
+            &mut app,
+            Action::PresenceChanged {
+                username: "alice".to_string(),
+                status: Status::Offline,
+            },
+        );
+        let after = all_text(&render_pane(&app));
+        assert!(after.contains("alice \u{25cb}"), "{after}");
+        assert!(!after.contains("alice \u{25cf}"), "{after}");
+        assert_eq!(before.lines().count(), after.lines().count());
+        assert_eq!(view(&app, &general()).cursor, cursor);
     }
 }

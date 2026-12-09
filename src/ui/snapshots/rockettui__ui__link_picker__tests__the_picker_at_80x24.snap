@@ -3,7 +3,7 @@ source: src/ui/link_picker.rs
 expression: "render_to_string(&app, 80, 24)"
 ---
 ┌ Rooms ───────────────────┐┏ general ━━━━━━━━━━━━━━━━ Threads (gT) unread (0) ┓
-│  Unread ┌ Open link ───────────────────────────────────────────────┐and      ┃
+│  Unread ┌ Open link ───────────────────────────────────────────────┐ and     ┃
 │> *   #ge│ docs -> https://example.com/d                            │         ┃
 │  *   &de│ https://example.org/x                                    │         ┃
 │  *   @al│ github.com -> https://evil.example/login                 │         ┃

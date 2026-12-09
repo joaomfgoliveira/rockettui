@@ -304,7 +304,7 @@ fn reduce(app: &mut App, action: Action) {
         Action::RtDisconnected => realtime::on_disconnected(app),
         Action::RtRejected => realtime::on_rejected(app),
         Action::RtMessage(message) => realtime::on_message(app, message),
-        Action::PresenceLoaded(users) => presence::on_loaded(app, users),
+        Action::PresenceLoaded { users, complete } => presence::on_loaded(app, users, complete),
         Action::PresenceChanged { username, status } => presence::on_changed(app, username, status),
         Action::Focus(on) => app.focused = on,
         Action::NotifyFailed => super::notify::on_failed(app),

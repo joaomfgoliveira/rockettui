@@ -1026,7 +1026,10 @@ fn presence_carries_no_names_or_statuses() {
         ),
         format!(
             "{:?}",
-            Action::PresenceLoaded(vec![(BODY.to_string(), Status::Busy)])
+            Action::PresenceLoaded {
+                users: vec![(BODY.to_string(), Some(Status::Busy))],
+                complete: true,
+            }
         ),
     ];
     for text in &shown {

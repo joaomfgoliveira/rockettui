@@ -4,10 +4,10 @@ expression: out
 ---
 ┌ Rooms ───────────────────┐┌ Context (Enter: open in chat, ?: keys, q: back) ─┐
 │  Unread                  ││── 2023-11-14 ────────────────────────────────────│
-│> *   #general            ││18:13 bob  context line 0                         │
-│  *   &dev-team           ││19:13 bob  context line 1                         │
-│  *   @alice              ││20:13 bob  context line 2                         │
-│  Folders                 ││21:13 bob  context line 3                         │
+│> *   #general            ││18:13 bob   context line 0                        │
+│  *   &dev-team           ││19:13 bob   context line 1                        │
+│  *   @alice              ││20:13 bob   context line 2                        │
+│  Folders                 ││21:13 bob   context line 3                        │
 │  ▾ Work (1)              ││                                                  │
 │        ~design-review    ││                                                  │
 │        +platform         ││                                                  │

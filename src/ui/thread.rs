@@ -651,4 +651,18 @@ mod tests {
         assert!(col > 60, "the box starts in the thread column: {out}");
         insta::assert_snapshot!(out);
     }
+
+    #[test]
+    fn the_thread_pane_shows_the_dot_of_each_author() {
+        use crate::data::Status;
+        let mut app = app_with_thread(160, 24);
+        app.presence = crate::app::presence::Presence::with(
+            &[("alice", Status::Online), ("bob", Status::Busy)],
+            false,
+        );
+        let screen = render_to_string(&app, 160, 24);
+        // The parent in the room pane and again in the thread pane.
+        assert!(screen.matches("alice \u{25cf}").count() >= 2, "{screen}");
+        assert!(screen.contains("bob \u{25cf}"), "{screen}");
+    }
 }

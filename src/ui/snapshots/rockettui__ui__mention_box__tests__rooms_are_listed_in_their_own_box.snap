@@ -3,13 +3,13 @@ source: src/ui/mention_box.rs
 expression: "render_to_string(&app, 80, 24)"
 ---
 ┌ Rooms ───────────────────┐┌ general ──────────────── Threads (gT) unread (0) ┐
-│  Unread                  ││09:34 dave   I'll take a look after the meeting   │
-│> *   #general            ││09:36 alice  nice catch, thanks!                  │
-│  *   &dev-team           ││09:38 bob    the deploy finished without errors   │
-│  *   @alice              ││09:40 carol  heads up: maintenance window tonight │
-│  Folders                 ││             at 22:00                             │
-│  ▾ Work (1)              ││09:42 dave   👍                                    │
-│        ~design-review    ││09:44 alice  let's sync on this tomorrow          │
+│  Unread                  ││09:34 dave    I'll take a look after the meeting  │
+│> *   #general            ││09:36 alice   nice catch, thanks!                 │
+│  *   &dev-team           ││09:38 bob     the deploy finished without errors  │
+│  *   @alice              ││09:40 carol   heads up: maintenance window tonight│
+│  Folders                 ││              at 22:00                            │
+│  ▾ Work (1)              ││09:42 dave    👍                                   │
+│        ~design-review    ││09:44 alice   let's sync on this tomorrow         │
 │        +platform         │┌ Room ────────────────────────────────────────────┐
 │  ▾ People (1)            ││#                                                 │
 │  Recent                  ││> general                                         │

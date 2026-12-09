@@ -131,6 +131,10 @@ pub struct RowCtx<'a> {
     pub grouping: Option<u32>,
     /// How the previews of a message's links are drawn (`link_preview` of config.toml).
     pub link_preview: crate::config::settings::LinkPreviewMode,
+    /// The statuses of the users, for the dot after an author.
+    pub presence: &'a crate::app::presence::Presence,
+    /// The `author_presence` setting: no dot and no reserved column when false.
+    pub author_presence: bool,
 }
 
 /// Display width of the widest formatted time among `msgs`, or 0 for an empty slice. Compact pads
@@ -140,6 +144,35 @@ pub fn time_column(msgs: &[Message], format: &TimeFormat, zone: Zone) -> usize {
         .map(|m| format_ts(format, m.ts, zone).width())
         .max()
         .unwrap_or(0)
+}
+
+/// The status of the dot after the author of `msg`: only a normal, confirmed message with a real
+/// author has one, only when the status is known and only while author dots are on.
+fn author_status(msg: &Message, ctx: &RowCtx) -> Option<crate::data::Status> {
+    if !ctx.author_presence
+        || msg.kind != MessageKind::Normal
+        || msg.send != SendState::Sent
+        || msg.author == crate::api::map::UNKNOWN_AUTHOR
+    {
+        return None;
+    }
+    ctx.presence.get(&msg.author)
+}
+
+/// The author column and the gap after it in the compact layout at `width`. The gap is the two
+/// spaces before the body, or, while author dots are on, one space and the dot cell (the wider
+/// marker and a space) so the dots share one column. The author column is capped so the body keeps
+/// `MIN_BODY`, and the dot cell goes with the author column when none is left.
+fn compact_columns(ctx: &RowCtx, time_col: usize, width: usize) -> (usize, usize) {
+    let dotted = if ctx.author_presence {
+        1 + ctx.theme.presence_width()
+    } else {
+        2
+    };
+    let col = ctx
+        .author_col
+        .min(width.saturating_sub(time_col + 1 + dotted + MIN_BODY));
+    (col, if col > 0 { dotted } else { 2 })
 }
 
 /// The columns the body of `msg` has at `width` columns in layout `ctx`: what is left of the row
@@ -156,11 +189,9 @@ pub fn body_width(msg: &Message, width: usize, ctx: &RowCtx) -> usize {
         MessageLayout::Compact => {
             let (time, _) = send_look(msg, ctx);
             let time_col = ctx.time_col.max(time.width());
-            let col = ctx
-                .author_col
-                .min(width.saturating_sub(time_col + 1 + 2 + MIN_BODY));
+            let (col, gap) = compact_columns(ctx, time_col, width);
             width
-                .saturating_sub(time_col + 1 + col + 2 + tag_width(msg, ctx))
+                .saturating_sub(time_col + 1 + col + gap + tag_width(msg, ctx))
                 .max(MIN_BODY)
         }
         MessageLayout::TwoLine => width.saturating_sub(2 + tag_width(msg, ctx)).max(MIN_BODY),
@@ -243,12 +274,23 @@ pub fn render_rows(msg: &Message, width: u16, ctx: &RowCtx) -> Vec<Line<'static>
             // its own width, so the hanging indent still matches the first row.
             let time_col = ctx.time_col.max(time.width());
             let time = format!("{time}{}", " ".repeat(time_col - time.width()));
-            let col = ctx
-                .author_col
-                .min(width.saturating_sub(time_col + 1 + 2 + MIN_BODY));
+            let (col, gap) = compact_columns(ctx, time_col, width);
             let author = fit_author(&author, col).into_owned();
-            let pad = " ".repeat(col - author.width() + 2);
-            let prefix_width = time_col + 1 + col + 2;
+            // The dot cell takes the place of the last gap columns when the dots are on.
+            let dotted = ctx.author_presence && col > 0;
+            let cell_width = if dotted {
+                ctx.theme.presence_width()
+            } else {
+                0
+            };
+            let pad = " ".repeat(col - author.width() + gap - cell_width);
+            let dot = if dotted {
+                ctx.theme
+                    .presence_cell(author_status(msg, ctx), ratatui::style::Style::default())
+            } else {
+                Vec::new()
+            };
+            let prefix_width = time_col + 1 + col + gap;
             let body_width = body_width(msg, width, ctx);
             let indent = " ".repeat(prefix_width);
             quote_and_body_rows(msg, body_width, body_style, ctx)
@@ -256,12 +298,11 @@ pub fn render_rows(msg: &Message, width: u16, ctx: &RowCtx) -> Vec<Line<'static>
                 .enumerate()
                 .map(|(i, mut spans)| {
                     if i == 0 {
-                        let prefix = vec![
-                            Span::styled(time.clone(), time_style),
-                            Span::raw(" "),
-                            Span::styled(author.clone(), name),
-                            Span::raw(pad.clone()),
-                        ];
+                        let mut prefix =
+                            vec![Span::styled(time.clone(), time_style), Span::raw(" ")];
+                        prefix.push(Span::styled(author.clone(), name));
+                        prefix.push(Span::raw(pad.clone()));
+                        prefix.extend(dot.clone());
                         spans.splice(0..0, prefix);
                     } else {
                         spans.insert(0, Span::raw(indent.clone()));
@@ -275,6 +316,14 @@ pub fn render_rows(msg: &Message, width: u16, ctx: &RowCtx) -> Vec<Line<'static>
             // The author at the left and the time at the right edge, as in the thread pane. A
             // tombstone is one row: its text follows the author.
             let mut header = vec![Span::styled(author, name)];
+            if let Some(status) = author_status(msg, ctx) {
+                // Nothing is reserved for it: the gap before the time takes up the room.
+                header.push(Span::raw(" "));
+                header.push(Span::styled(
+                    ctx.theme.markers.presence_dot(status).to_string(),
+                    ctx.theme.presence_style(status),
+                ));
+            }
             if deleted {
                 header.push(Span::raw("  "));
                 header.push(Span::styled(DELETED_TEXT, body_style));
@@ -1356,6 +1405,8 @@ mod tests {
             in_thread: false,
             grouping: None,
             link_preview: crate::config::settings::LinkPreviewMode::default(),
+            presence: &crate::app::presence::Presence::default(),
+            author_presence: false,
             own_id: None,
         };
         render_rows(m, width, &ctx)
@@ -1386,6 +1437,8 @@ mod tests {
             in_thread: false,
             grouping: None,
             link_preview: crate::config::settings::LinkPreviewMode::default(),
+            presence: &crate::app::presence::Presence::default(),
+            author_presence: false,
             own_id: None,
         };
         render_rows(m, width, &ctx)
@@ -1453,6 +1506,8 @@ mod tests {
             in_thread: false,
             grouping: None,
             link_preview: crate::config::settings::LinkPreviewMode::default(),
+            presence: &crate::app::presence::Presence::default(),
+            author_presence: false,
             own_id: None,
         };
         let bodies: Vec<usize> = msgs
@@ -1491,6 +1546,8 @@ mod tests {
             in_thread: false,
             grouping: None,
             link_preview: crate::config::settings::LinkPreviewMode::default(),
+            presence: &crate::app::presence::Presence::default(),
+            author_presence: false,
             own_id: None,
         };
         let rows = render_rows(&m, 60, &ctx);
@@ -1902,6 +1959,8 @@ mod tests {
             in_thread: false,
             grouping: None,
             link_preview: crate::config::settings::LinkPreviewMode::default(),
+            presence: &crate::app::presence::Presence::default(),
+            author_presence: false,
             own_id: None,
         };
         let sent = render_rows(&msg("alice", "hello there"), 60, &ctx);
@@ -1949,6 +2008,8 @@ mod tests {
                 in_thread: false,
                 grouping: None,
                 link_preview: crate::config::settings::LinkPreviewMode::default(),
+                presence: &crate::app::presence::Presence::default(),
+                author_presence: false,
                 own_id: None,
             };
             for state in [
@@ -1992,6 +2053,8 @@ mod tests {
                     in_thread: false,
                     grouping: None,
                     link_preview: crate::config::settings::LinkPreviewMode::default(),
+                    presence: &crate::app::presence::Presence::default(),
+                    author_presence: false,
                     own_id: None,
                 };
                 let m = with_state(state, "alice", "hello there");
@@ -2130,6 +2193,8 @@ mod tests {
             in_thread: false,
             grouping: None,
             link_preview: crate::config::settings::LinkPreviewMode::default(),
+            presence: &crate::app::presence::Presence::default(),
+            author_presence: false,
             own_id: None,
         };
         assert_eq!(message_rows(&m, 40, &ctx), 2);
@@ -2262,6 +2327,8 @@ mod tests {
             in_thread: false,
             grouping: None,
             link_preview: crate::config::settings::LinkPreviewMode::default(),
+            presence: &crate::app::presence::Presence::default(),
+            author_presence: false,
             own_id: None,
         };
         divider_row(msg, prev, width, &ctx)
@@ -2497,6 +2564,9 @@ mod tests {
         }
     }
 
+    static NO_PRESENCE: std::sync::LazyLock<crate::app::presence::Presence> =
+        std::sync::LazyLock::new(Default::default);
+
     fn row_ctx_for_tests<'a>(
         format: &'a TimeFormat,
         theme: &'a Theme,
@@ -2519,6 +2589,8 @@ mod tests {
             in_thread: false,
             grouping: None,
             link_preview: crate::config::settings::LinkPreviewMode::default(),
+            presence: &NO_PRESENCE,
+            author_presence: false,
             own_id: None,
         }
     }
@@ -2593,6 +2665,8 @@ mod tests {
         let ctx = RowCtx {
             grouping: Some(300),
             link_preview: crate::config::settings::LinkPreviewMode::default(),
+            presence: &crate::app::presence::Presence::default(),
+            author_presence: false,
             ..row_ctx_for_tests(&format, &theme, &aliases)
         };
         assert!(!continues(
@@ -2666,6 +2740,8 @@ mod tests {
             in_thread: false,
             grouping: None,
             link_preview: crate::config::settings::LinkPreviewMode::default(),
+            presence: &crate::app::presence::Presence::default(),
+            author_presence: false,
             own_id: None,
         };
         let with = parent(3, Some(AT_1402));
@@ -2722,6 +2798,8 @@ mod tests {
             in_thread: false,
             grouping: None,
             link_preview: crate::config::settings::LinkPreviewMode::default(),
+            presence: &crate::app::presence::Presence::default(),
+            author_presence: false,
             own_id: None,
         };
         render_rows(m, width, &ctx)
@@ -2756,6 +2834,8 @@ mod tests {
             in_thread: false,
             grouping: None,
             link_preview: crate::config::settings::LinkPreviewMode::default(),
+            presence: &crate::app::presence::Presence::default(),
+            author_presence: false,
             own_id: None,
         };
         render_rows(m, width, &ctx)
@@ -3025,6 +3105,8 @@ mod tests {
             in_thread: false,
             grouping: None,
             link_preview: crate::config::settings::LinkPreviewMode::default(),
+            presence: &crate::app::presence::Presence::default(),
+            author_presence: false,
             own_id: None,
         };
         let rows = render_rows(&m, 60, &ctx);
@@ -3057,6 +3139,8 @@ mod tests {
             in_thread: false,
             grouping: None,
             link_preview: crate::config::settings::LinkPreviewMode::default(),
+            presence: &crate::app::presence::Presence::default(),
+            author_presence: false,
             own_id: None,
         };
         render_rows(m, width, &ctx)
@@ -3228,6 +3312,8 @@ mod tests {
             in_thread: false,
             grouping: None,
             link_preview: crate::config::settings::LinkPreviewMode::default(),
+            presence: &crate::app::presence::Presence::default(),
+            author_presence: false,
             own_id: None,
         };
         assert_eq!(message_rows(&m, 40, &ctx), rows.len());
@@ -3262,6 +3348,8 @@ mod tests {
             in_thread: false,
             grouping: None,
             link_preview: crate::config::settings::LinkPreviewMode::default(),
+            presence: &crate::app::presence::Presence::default(),
+            author_presence: false,
             own_id: None,
         };
         render_rows(m, width, &ctx)
@@ -3479,6 +3567,8 @@ mod tests {
                         in_thread: false,
                         grouping: None,
                         link_preview: crate::config::settings::LinkPreviewMode::default(),
+                        presence: &crate::app::presence::Presence::default(),
+                        author_presence: false,
                         own_id: None,
                     };
                     let style = theme.messages_body;
@@ -4513,6 +4603,8 @@ mod tests {
             in_thread: false,
             grouping: None,
             link_preview: crate::config::settings::LinkPreviewMode::default(),
+            presence: &crate::app::presence::Presence::default(),
+            author_presence: false,
             own_id: None,
         };
         render_rows(m, width, &ctx)
@@ -4921,6 +5013,8 @@ mod tests {
             in_thread: false,
             grouping: None,
             link_preview: crate::config::settings::LinkPreviewMode::default(),
+            presence: &crate::app::presence::Presence::default(),
+            author_presence: false,
             own_id: None,
         };
         let m = msg("alice", &vec![":tada:"; 40].join(" "));
@@ -4996,6 +5090,8 @@ mod tests {
             in_thread: false,
             grouping: None,
             link_preview: crate::config::settings::LinkPreviewMode::default(),
+            presence: &crate::app::presence::Presence::default(),
+            author_presence: false,
             own_id: None,
         };
         let plain = msg("alice", "hello");
@@ -5010,6 +5106,307 @@ mod tests {
         assert_eq!(
             block_rows(&m, None, false, 60, &ctx),
             message_rows(&m, 60, &ctx) + 1
+        );
+    }
+
+    // --- message-author-presence: the dot before the author ---
+
+    fn ctx_with<'a>(
+        format: &'a TimeFormat,
+        theme: &'a Theme,
+        presence: &'a crate::app::presence::Presence,
+        layout: MessageLayout,
+    ) -> RowCtx<'a> {
+        RowCtx {
+            layout,
+            author_col: 5,
+            time_col: 5,
+            time_format: format,
+            zone: Zone::Utc,
+            theme,
+            search: None,
+            aliases: &crate::ui::emoji::NO_ALIASES,
+            emoji: crate::app::emoji::EmojiView::none(),
+            attach: crate::ui::attachment::AttachView::none(),
+            own_user: None,
+            unread_before: None,
+            unread_threads: None,
+            in_thread: false,
+            grouping: None,
+            link_preview: crate::config::settings::LinkPreviewMode::default(),
+            presence,
+            author_presence: true,
+            own_id: None,
+        }
+    }
+
+    fn with_presence(
+        m: &Message,
+        width: u16,
+        layout: MessageLayout,
+        theme: &Theme,
+        presence: &crate::app::presence::Presence,
+    ) -> Vec<Line<'static>> {
+        let format = TimeFormat::default();
+        let ctx = RowCtx {
+            layout,
+            author_col: solo(m),
+            time_col: 5,
+            time_format: &format,
+            zone: Zone::Utc,
+            theme,
+            search: None,
+            aliases: &crate::ui::emoji::NO_ALIASES,
+            emoji: crate::app::emoji::EmojiView::none(),
+            attach: crate::ui::attachment::AttachView::none(),
+            own_user: None,
+            unread_before: None,
+            unread_threads: None,
+            in_thread: false,
+            grouping: None,
+            link_preview: crate::config::settings::LinkPreviewMode::default(),
+            presence,
+            author_presence: true,
+            own_id: None,
+        };
+        render_rows(m, width, &ctx)
+    }
+
+    fn dot_rows(m: &Message, layout: MessageLayout, status: Option<Status>) -> Vec<Line<'static>> {
+        let presence = match status {
+            Some(status) => crate::app::presence::Presence::with(&[("alice", status)], false),
+            None => crate::app::presence::Presence::default(),
+        };
+        with_presence(m, 60, layout, &Theme::default(), &presence)
+    }
+
+    use crate::data::Status;
+
+    #[test]
+    fn a_known_status_draws_its_dot_after_the_author_in_the_compact_layout() {
+        let theme = Theme::default();
+        for (status, dot) in [
+            (Status::Online, "\u{25cf}"),
+            (Status::Away, "\u{25cf}"),
+            (Status::Busy, "\u{25cf}"),
+            (Status::Offline, "\u{25cb}"),
+        ] {
+            let rows = dot_rows(&msg("alice", "hi"), MessageLayout::Compact, Some(status));
+            assert_eq!(text(&rows[0]), format!("00:00 alice {dot} hi"));
+            // time, space, author, pad, dot, padding of the cell.
+            assert_eq!(rows[0].spans[4].content, dot);
+            assert_eq!(rows[0].spans[4].style, theme.presence_style(status));
+        }
+    }
+
+    #[test]
+    fn dots_line_up_whatever_the_length_of_the_author() {
+        let presence = crate::app::presence::Presence::with(
+            &[("alice", Status::Online), ("bo", Status::Busy)],
+            false,
+        );
+        let theme = Theme::default();
+        let format = TimeFormat::default();
+        let msgs = [msg("alice", "hi"), msg("bo", "hi")];
+        let col = author_column(&msgs);
+        let at = |m: &Message| {
+            let ctx = RowCtx {
+                author_col: col,
+                ..ctx_with(&format, &theme, &presence, MessageLayout::Compact)
+            };
+            let row = text(&render_rows(m, 60, &ctx)[0]);
+            (
+                row.find('\u{25cf}').expect("dot"),
+                row.find("hi").expect("body"),
+            )
+        };
+        assert_eq!(at(&msgs[0]), at(&msgs[1]));
+    }
+
+    #[test]
+    fn a_known_status_draws_its_dot_after_the_author_in_the_two_line_header() {
+        let rows = dot_rows(
+            &msg("alice", "hi"),
+            MessageLayout::TwoLine,
+            Some(Status::Busy),
+        );
+        let header = text(&rows[0]);
+        assert!(header.starts_with("alice \u{25cf} "), "{header:?}");
+        assert!(header.ends_with("00:00"), "{header:?}");
+        assert_eq!(
+            rows[0].spans[2].style,
+            Theme::default().presence_style(Status::Busy)
+        );
+        assert_eq!(text(&rows[1]), "  hi");
+    }
+
+    #[test]
+    fn an_unknown_status_keeps_every_text_in_place_in_both_layouts() {
+        for layout in [MessageLayout::Compact, MessageLayout::TwoLine] {
+            let known = texts(&dot_rows(&msg("alice", "hi"), layout, Some(Status::Online)));
+            let unknown = texts(&dot_rows(&msg("alice", "hi"), layout, None));
+            assert_eq!(known.len(), unknown.len());
+            for (a, b) in known.iter().zip(&unknown) {
+                assert_eq!(a.replace(['\u{25cf}', '\u{25cb}'], " "), *b, "{layout:?}");
+                assert_eq!(a.width(), b.width(), "{layout:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_dot_never_changes_a_width_or_a_row_count() {
+        let body = "the quick brown fox jumps over the lazy dog and keeps on running far away";
+        let m = msg("alice", body);
+        for layout in [MessageLayout::Compact, MessageLayout::TwoLine] {
+            let a = dot_rows(&m, layout, None);
+            let b = dot_rows(&m, layout, Some(Status::Away));
+            assert_eq!(a.len(), b.len());
+            for (x, y) in a.iter().zip(&b) {
+                assert_eq!(text(x).width(), text(y).width());
+            }
+        }
+    }
+
+    #[test]
+    fn turning_author_presence_off_gives_exactly_the_old_rows() {
+        let presence = crate::app::presence::Presence::with(&[("alice", Status::Online)], true);
+        let theme = Theme::default();
+        let format = TimeFormat::default();
+        let body = "the quick brown fox jumps over the lazy dog and keeps on running far away";
+        for layout in [MessageLayout::Compact, MessageLayout::TwoLine] {
+            let m = msg("alice", body);
+            let off = RowCtx {
+                author_presence: false,
+                author_col: solo(&m),
+                ..ctx_with(&format, &theme, &presence, layout)
+            };
+            let none = RowCtx {
+                presence: &crate::app::presence::Presence::default(),
+                ..off
+            };
+            assert_eq!(
+                texts(&render_rows(&m, 40, &off)),
+                texts(&render_rows(&m, 40, &none)),
+                "{layout:?}"
+            );
+            assert!(
+                !texts(&render_rows(&m, 40, &off))
+                    .join("")
+                    .contains('\u{25cf}')
+            );
+            assert_eq!(body_width(&m, 40, &off), body_width(&m, 40, &none));
+        }
+        // The compact prefix is the old one: time, space, author column, two spaces.
+        let m = msg("alice", "hi");
+        let off = RowCtx {
+            author_presence: false,
+            author_col: solo(&m),
+            ..ctx_with(&format, &theme, &presence, MessageLayout::Compact)
+        };
+        assert_eq!(text(&render_rows(&m, 60, &off)[0]), "00:00 alice  hi");
+    }
+
+    #[test]
+    fn only_a_normal_confirmed_message_with_a_real_author_shows_a_dot() {
+        let theme = Theme::default();
+        let presence = crate::app::presence::Presence::with(
+            &[
+                ("alice", Status::Online),
+                (crate::api::map::UNKNOWN_AUTHOR, Status::Online),
+            ],
+            true,
+        );
+        let first_row =
+            |m: &Message| text(&with_presence(m, 60, MessageLayout::Compact, &theme, &presence)[0]);
+        assert!(first_row(&msg("alice", "hi")).contains('\u{25cf}'));
+        let system = Message {
+            kind: MessageKind::System,
+            ..msg("alice", "joined")
+        };
+        assert!(!first_row(&system).contains('\u{25cf}'));
+        assert!(!first_row(&deleted("alice")).contains('\u{25cf}'));
+        for state in [
+            crate::data::SendState::Sending,
+            crate::data::SendState::Failed,
+            crate::data::SendState::Unconfirmed,
+        ] {
+            let m = Message {
+                send: state,
+                ..msg("alice", "hi")
+            };
+            assert!(!first_row(&m).contains('\u{25cf}'), "{state:?}");
+        }
+        assert!(!first_row(&msg(crate::api::map::UNKNOWN_AUTHOR, "hi")).contains('\u{25cf}'));
+    }
+
+    #[test]
+    fn a_user_missing_from_a_complete_list_is_offline_and_from_an_incomplete_one_unknown() {
+        let theme = Theme::default();
+        let m = msg("alice", "hi");
+        let complete = crate::app::presence::Presence::with(&[], true);
+        let rows = with_presence(&m, 60, MessageLayout::Compact, &theme, &complete);
+        assert!(text(&rows[0]).contains('\u{25cb}'));
+        let partial = crate::app::presence::Presence::with(&[], false);
+        let rows = with_presence(&m, 60, MessageLayout::Compact, &theme, &partial);
+        assert!(!text(&rows[0]).contains('\u{25cb}'));
+    }
+
+    #[test]
+    fn the_dot_column_goes_with_the_author_in_a_narrow_compact_pane() {
+        let m = msg("alice", "the quick brown fox");
+        let rows = dot_rows(&m, MessageLayout::Compact, Some(Status::Online));
+        assert!(text(&rows[0]).contains('\u{25cf}'));
+        // Width 18: 5 + 1 + 3 + MIN_BODY(10) leaves no author column, so no dot column.
+        let narrow = with_presence(
+            &m,
+            18,
+            MessageLayout::Compact,
+            &Theme::default(),
+            &crate::app::presence::Presence::with(&[("alice", Status::Online)], false),
+        );
+        assert!(!text(&narrow[0]).contains('\u{25cf}'));
+        assert!(narrow[0].width() <= 18);
+    }
+
+    #[test]
+    fn body_width_is_what_the_rows_are_wrapped_to_with_a_wide_marker() {
+        let mut theme = Theme::default();
+        theme.markers.presence = "[on]".to_string();
+        let body = "the quick brown fox jumps over the lazy dog and keeps on running";
+        let m = msg("alice", body);
+        let presence = crate::app::presence::Presence::with(&[("alice", Status::Online)], false);
+        let format = TimeFormat::default();
+        let ctx = RowCtx {
+            layout: MessageLayout::Compact,
+            author_col: solo(&m),
+            time_col: 5,
+            time_format: &format,
+            zone: Zone::Utc,
+            theme: &theme,
+            search: None,
+            aliases: &crate::ui::emoji::NO_ALIASES,
+            emoji: crate::app::emoji::EmojiView::none(),
+            attach: crate::ui::attachment::AttachView::none(),
+            own_user: None,
+            unread_before: None,
+            unread_threads: None,
+            in_thread: false,
+            grouping: None,
+            link_preview: crate::config::settings::LinkPreviewMode::default(),
+            presence: &presence,
+            author_presence: true,
+            own_id: None,
+        };
+        let rows = render_rows(&m, 40, &ctx);
+        // 5 (time) + 1 + 5 (author) + 1 + 5 (the dot cell) = 17 before the body.
+        assert_eq!(body_width(&m, 40, &ctx), 40 - 17);
+        for row in &rows {
+            assert!(text(row).width() <= 40, "{:?}", text(row));
+        }
+        assert!(
+            text(&rows[0]).starts_with("00:00 alice [on] the quick"),
+            "{:?}",
+            text(&rows[0])
         );
     }
 }
@@ -5067,6 +5464,8 @@ mod grouping_tests {
             in_thread: false,
             grouping,
             link_preview: crate::config::settings::LinkPreviewMode::default(),
+            presence: &crate::app::presence::Presence::default(),
+            author_presence: false,
             own_id: None,
         };
         f(&ctx)

@@ -3,9 +3,9 @@ source: src/ui/reactions.rs
 expression: out
 ---
 ┌ Rooms ───────────────────┐┏ general ━━━━━━━━━━━━━━━━ Threads (gT) unread (0) ┓
-│  Unread                  │┃? alice  deploy finished                          ┃
-│> *   #general            │┃         👍  40                                    ┃
-│  *   &dev-team           │┃         :nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn…┃
+│  Unread                  │┃? alice   deploy finished                         ┃
+│> *   #general            │┃          👍  40                                   ┃
+│  *   &dev-team           │┃          :nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn…┃
 │  *   @alice              │┃                                                  ┃
 │  Folders                 │┃                                                  ┃
 │  ▾ Work (1)              │┃                                                  ┃
