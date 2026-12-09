@@ -22,7 +22,7 @@
 
 ## 4. Integration
 
-- [ ] 4.1 With the local Docker server (run by the user), verify: dots after authors on load, flip when a second account changes status, vanish when the connection drops and return after the reconnect, no shift of text, and `author_presence = false` removes them and the column; check the width of `●`/`○` in kitty.
+- [x] 4.1 With the local Docker server (run by the user), verify: dots after authors on load, flip when a second account changes status, vanish when the connection drops and return after the reconnect, no shift of text, and `author_presence = false` removes them and the column; check the width of `●`/`○` in kitty.
 - [x] 4.2 Run `cargo test`, `cargo clippy` and `openspec validate message-author-presence --strict`, and verify all pass.
 
 ## Workflow follow-up

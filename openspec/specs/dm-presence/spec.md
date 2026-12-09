@@ -51,22 +51,22 @@ A DM whose status has not been received yet, or that the server gave none for, S
 - **THEN** the dot appears and the glyph and the name do not move
 
 ### Requirement: Initial statuses
-When the room list is loaded, the client SHALL ask the server for the statuses of the users and keep only those of the listed DMs, and SHALL do so again after a reconnect. A DM user the server does not list as present SHALL be shown offline. A failed request SHALL show nothing, SHALL leave known statuses as they are, and SHALL be retried at the next load or reconnect.
+When the room list is loaded, the client SHALL ask the server for the statuses of its users and keep every status it is given, whether or not the user has a direct message, and SHALL do so again after a reconnect. When the server's answer is complete, a user it does not list SHALL be shown offline. A failed request SHALL show nothing new, SHALL leave known statuses as they are, and SHALL be retried at the next load or reconnect.
 
 #### Scenario: Load
-- **WHEN** the room list loads with DMs
-- **THEN** the statuses of those users are requested and shown when they arrive
+- **WHEN** the room list loads
+- **THEN** the statuses are requested, with or without direct messages, and shown when they arrive
 
 #### Scenario: Not listed
-- **WHEN** the server's answer lists present users and a DM's user is not among them
-- **THEN** that DM is shown offline
+- **WHEN** the server's answer is complete and a user is not among the listed ones
+- **THEN** that user is shown offline wherever the status is drawn
 
 #### Scenario: Request fails
 - **WHEN** the presence request fails
-- **THEN** no error is shown and DMs keep the dots they had
+- **THEN** no error is shown and users keep the dots they had
 
 ### Requirement: Live updates
-While connected, a status change reported by the server for the user of a DM SHALL update that row's dot without any key press. A change for a user who is in no DM SHALL be ignored.
+While connected, a status change reported by the server for any user SHALL update the dot drawn for that user, in the sidebar and in the message history, without any key press.
 
 #### Scenario: Goes offline
 - **WHEN** the server reports that the user of a DM went offline
@@ -74,7 +74,7 @@ While connected, a status change reported by the server for the user of a DM SHA
 
 #### Scenario: Stranger
 - **WHEN** the server reports a change for a user who has no DM
-- **THEN** nothing changes
+- **THEN** the status is kept, and shows on that user's messages
 
 ### Requirement: Stale statuses after a disconnect
 While the connection is down, the client SHALL NOT claim the statuses are current: dots known before the disconnect SHALL be dropped when the connection is lost and fetched again after the reconnect.
@@ -91,7 +91,7 @@ The room switcher SHALL draw a DM with the same dot as the sidebar.
 - **THEN** the entry shows the dot in the busy style
 
 ### Requirement: Presence is private
-Usernames and their statuses SHALL NOT be written to logs or error text. The requests SHALL be made with the user's own token, and every status of a user who has no DM SHALL be dropped as soon as it arrives.
+Usernames and their statuses SHALL NOT be written to logs or error text. The requests SHALL be made with the user's own token, and the statuses SHALL be kept in memory only, never saved to disk, and dropped when the connection is lost.
 
 #### Scenario: Debug output
 - **WHEN** presence data is formatted for debugging
