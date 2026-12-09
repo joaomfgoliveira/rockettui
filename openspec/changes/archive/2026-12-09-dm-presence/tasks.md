@@ -27,8 +27,8 @@
 
 ## 5. Integration
 
-- [ ] 5.1 With the local Docker server (run by the user), verify: dots appear on load, flip when a second account changes status, vanish on a dropped connection and return on reconnect. Check the dot width by eye in kitty.
-- [ ] 5.2 Run `cargo test`, `cargo clippy` and `openspec validate dm-presence --strict`, and verify all pass.
+- [x] 5.1 With the local Docker server (run by the user), verify: dots appear on load, flip when a second account changes status, vanish on a dropped connection and return on reconnect. Check the dot width by eye in kitty.
+- [x] 5.2 Run `cargo test`, `cargo clippy` and `openspec validate dm-presence --strict`, and verify all pass.
 
 ## Workflow follow-up
 
