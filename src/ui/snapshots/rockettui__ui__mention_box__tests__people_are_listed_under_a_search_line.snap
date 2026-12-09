@@ -12,7 +12,7 @@ expression: "render_to_string(&app, 80, 24)"
 │        ~design-review    ││09:44 alice   let's sync on this tomorrow         │
 │        +platform         │┌ Mention ─────────────────────────────────────────┐
 │  ▾ People (1)            ││@bo                                               │
-│  Recent                  ││> bob    Roberto Dias                             │
+│  Recent                  ││> bob     Roberto Dias                            │
 │      #random             ││  bobby                                           │
 │      &secrets [e2e]      ││                                                  │
 │      #quiet              ││                                                  │

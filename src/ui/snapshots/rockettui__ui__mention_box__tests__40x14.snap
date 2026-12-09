@@ -4,7 +4,7 @@ expression: screen
 ---
 ┌ Rooms ───────────────────┐┌ Mention ─┐
 │  Unread                  ││@b        │
-│> *   #general            ││> bob    …│
+│> *   #general            ││> bob     │
 │  *   &dev-team           ││  bobby   │
 │  *   @alice              ││          │
 │  Folders                 ││          │

@@ -116,8 +116,21 @@ pub fn render(frame: &mut Frame, areas: &Areas, app: &App) {
             .map(|e| sanitize_line(&e.name).width())
             .max()
             .unwrap_or(0);
+        // The dot cell sits between the names and the real names. It is reserved for every entry
+        // of the box of people, and left out when the dots are off, for a box of rooms, or when
+        // the box cannot hold the widest name and the cell (so no entry is cut shorter for it).
+        let dotted = app.settings.author_presence
+            && view.sigil == mention::Sigil::At
+            && width.saturating_sub(MARK.width()) >= widest + 1 + theme.presence_width();
         for (at, entry) in view.entries.iter().enumerate().skip(start).take(rows) {
-            lines.push(entry_line(entry, at == view.selected, width, widest, app));
+            lines.push(entry_line(
+                entry,
+                at == view.selected,
+                width,
+                widest,
+                dotted,
+                app,
+            ));
         }
     }
     frame.render_widget(Paragraph::new(lines), inner);
@@ -126,13 +139,18 @@ pub fn render(frame: &mut Frame, areas: &Areas, app: &App) {
     }
 }
 
-/// One entry: the marker, the name in the style of its kind padded to `name_col` columns, and the
-/// real name dimmed after it, cut to the width. The selected entry is reversed.
+/// One entry: the marker, the name in the style of its kind padded to `name_col` columns, then,
+/// when `dotted`, one space and the presence cell, and the real name dimmed after it, cut to the
+/// width. The selected entry is reversed, but its dot keeps the style of its status.
+///
+/// A person's cell holds the dot of their status when it is known; `@here`, `@all` and a person
+/// with no known status get blanks of the same width, so the real names line up.
 fn entry_line(
     entry: &Entry,
     selected: bool,
     width: usize,
     name_col: usize,
+    dotted: bool,
     app: &App,
 ) -> Line<'static> {
     let style = kind_of(entry).style(&app.theme);
@@ -155,7 +173,29 @@ fn entry_line(
         Span::styled(mark, if selected { name_style } else { style }),
         Span::styled(name.clone(), name_style),
     ];
-    if let Some(real) = entry.real.as_deref() {
+    if dotted {
+        let blank = if selected {
+            style.add_modifier(Modifier::REVERSED)
+        } else {
+            style
+        };
+        let status = match entry.kind {
+            EntryKind::Person => app.presence.get(&entry.name),
+            _ => None,
+        };
+        spans.push(Span::styled(
+            " ".repeat(name_col.saturating_sub(name.width()) + 1),
+            blank,
+        ));
+        spans.extend(app.theme.presence_cell(status, blank));
+        let left = room.saturating_sub(name_col + 1 + app.theme.presence_width());
+        if let Some(real) = entry.real.as_deref()
+            && left > 0
+        {
+            let real = fit_author(&sanitize_line(real), left).into_owned();
+            spans.push(Span::styled(real, real_style));
+        }
+    } else if let Some(real) = entry.real.as_deref() {
         // Pad to the column of the widest name, then two blanks.
         let pad = name_col.min(room).saturating_sub(name.width()) + 2;
         let left = room.saturating_sub(name.width() + pad);
@@ -407,16 +447,256 @@ mod tests {
             let line = screen.lines().find(|l| l.contains(real)).expect(real);
             line[..line.find(real).unwrap()].chars().count()
         };
-        // Two blanks after the widest name (`username1`, 9 columns, after the two-column marker).
+        // One blank and the dot cell (two columns) after the widest name (`username1`, 9 columns,
+        // after the two-column marker).
         let at = column("User Name 1");
         assert_eq!(column("User sada 2"), at);
         assert_eq!(column("Alice"), at);
-        assert!(screen.contains("username1  User Name 1"), "{screen}");
-        assert!(screen.contains("userna2    User sada 2"), "{screen}");
+        assert!(screen.contains("username1   User Name 1"), "{screen}");
+        assert!(screen.contains("userna2     User sada 2"), "{screen}");
         // The column follows the entries the search leaves: `all` is now the widest name, three
-        // columns, so `al` is padded by one and then two blanks.
+        // columns, so `al` is padded by one, then the blank and the dot cell.
         type_text(&mut app, "al");
         let screen = render_to_string(&app, 80, 24);
-        assert!(screen.contains("al   Alice"), "{screen}");
+        assert!(screen.contains("al    Alice"), "{screen}");
+    }
+
+    // ---- the presence dots (mention-presence) ----
+
+    use crate::app::presence::Presence;
+    use crate::data::Status;
+
+    /// An app whose room has the members alice, bob, carol (with real names) and dave (none), and
+    /// the statuses online, busy, away and none.
+    fn with_statuses() -> App {
+        let mut app = app_with(&[
+            ("alice", Some("Alice Anderson")),
+            ("bob", Some("Roberto Dias")),
+            ("carol", Some("Carol Costa")),
+            ("dave", None),
+            ("me", None),
+        ]);
+        app.presence = Presence::with(
+            &[
+                ("alice", Status::Online),
+                ("bob", Status::Busy),
+                ("carol", Status::Away),
+            ],
+            false,
+        );
+        app
+    }
+
+    /// The text of the box: its rows, without the sidebar, from the title down.
+    fn box_rows(app: &App) -> Vec<String> {
+        let screen = render_to_string(app, 80, 24);
+        let rows: Vec<&str> = screen.lines().collect();
+        let title = rows
+            .iter()
+            .position(|l| l.contains(" Mention ") || l.contains(" Room "))
+            .expect("the box is on the screen");
+        rows[title + 1..]
+            .iter()
+            .map(|l| l.chars().skip(29).collect::<String>())
+            .collect()
+    }
+
+    fn row_of<'a>(rows: &'a [String], text: &str) -> &'a str {
+        rows.iter()
+            .find(|l| l.contains(text))
+            .unwrap_or_else(|| panic!("{text:?} not in {rows:#?}"))
+    }
+
+    #[test]
+    fn a_known_status_draws_its_dot_after_the_name_and_before_the_real_name() {
+        let mut app = with_statuses();
+        app.presence = Presence::with(
+            &[
+                ("alice", Status::Online),
+                ("bob", Status::Offline),
+                ("carol", Status::Away),
+            ],
+            false,
+        );
+        type_text(&mut app, "@");
+        let rows = box_rows(&app);
+        assert!(row_of(&rows, "Alice").contains("alice \u{25cf} Alice Anderson"));
+        assert!(row_of(&rows, "Roberto").contains("bob   \u{25cb} Roberto Dias"));
+        assert!(row_of(&rows, "Carol C").contains("carol \u{25cf} Carol Costa"));
+    }
+
+    #[test]
+    fn the_dot_takes_the_style_of_its_status() {
+        let mut app = with_statuses();
+        type_text(&mut app, "@bo");
+        let (fg, _) = cell_of(&app, "\u{25cf}");
+        assert_eq!(Some(fg), app.theme.presence_style(Status::Busy).fg);
+    }
+
+    #[test]
+    fn here_all_and_unknown_people_have_no_dot_and_keep_the_real_names_aligned() {
+        let mut app = with_statuses();
+        type_text(&mut app, "@");
+        let rows = box_rows(&app);
+        for name in ["here", "all", "dave"] {
+            let row = rows
+                .iter()
+                .find(|l| l.trim_start_matches(['>', ' ']).starts_with(name))
+                .unwrap_or_else(|| panic!("{name} in {rows:#?}"));
+            assert!(
+                !row.contains('\u{25cf}') && !row.contains('\u{25cb}'),
+                "{row:?}"
+            );
+        }
+        let at = |text: &str| row_of(&rows, text).find(text).expect("text");
+        assert_eq!(at("Alice Anderson"), at("Roberto Dias"));
+        assert_eq!(at("Alice Anderson"), at("Carol Costa"));
+    }
+
+    #[test]
+    fn the_box_of_rooms_has_no_dots_and_no_column() {
+        let mut app = with_statuses();
+        let before = {
+            let mut plain = with_statuses();
+            plain.presence = Presence::default();
+            type_text(&mut plain, "#");
+            box_rows(&plain)
+        };
+        type_text(&mut app, "#");
+        let rows = box_rows(&app);
+        assert_eq!(rows, before);
+        assert!(rows.iter().all(|r| !r.contains('\u{25cf}')), "{rows:#?}");
+    }
+
+    #[test]
+    fn turning_author_presence_off_gives_exactly_the_old_box() {
+        let mut app = with_statuses();
+        app.settings.author_presence = false;
+        type_text(&mut app, "@");
+        let rows = box_rows(&app);
+        assert!(rows.iter().all(|r| !r.contains('\u{25cf}')), "{rows:#?}");
+        assert!(row_of(&rows, "Alice").contains("alice  Alice Anderson"));
+        let mut plain = with_statuses();
+        plain.presence = Presence::default();
+        plain.settings.author_presence = false;
+        type_text(&mut plain, "@");
+        assert_eq!(rows, box_rows(&plain));
+    }
+
+    #[test]
+    fn a_wide_marker_widens_the_cell_and_the_names_still_line_up() {
+        let mut app = with_statuses();
+        app.theme.markers.presence = "[on]".to_string();
+        type_text(&mut app, "@");
+        let rows = box_rows(&app);
+        assert!(row_of(&rows, "Alice").contains("alice [on] Alice Anderson"));
+        let at = |text: &str| row_of(&rows, text).find(text).expect("text");
+        assert_eq!(at("Alice Anderson"), at("Roberto Dias"));
+    }
+
+    #[test]
+    fn a_box_too_narrow_for_the_widest_name_and_the_cell_draws_no_dots() {
+        let long = "a".repeat(36);
+        let mut app = app_with(&[
+            (long.as_str(), Some("Long Real")),
+            ("bob", None),
+            ("me", None),
+        ]);
+        app.presence = Presence::with(
+            &[(long.as_str(), Status::Online), ("bob", Status::Busy)],
+            false,
+        );
+        app.size = ratatui::layout::Size::new(40, 14);
+        type_text(&mut app, "@");
+        let screen = render_to_string(&app, 40, 14);
+        let title = screen
+            .lines()
+            .position(|l| l.contains(" Mention "))
+            .expect("box");
+        for row in screen.lines().skip(title + 1) {
+            assert!(
+                !row.contains('\u{25cf}') && !row.contains('\u{25cb}'),
+                "{row:?}"
+            );
+        }
+        assert!(screen.contains("bob"), "{screen}");
+    }
+
+    #[test]
+    fn the_selected_entry_is_reversed_but_its_dot_keeps_the_status_style() {
+        let mut app = with_statuses();
+        type_text(&mut app, "@ali");
+        let rows = box_rows(&app);
+        assert!(rows[1].starts_with("> alice"), "{rows:#?}");
+        let (fg, modifier) = cell_of(&app, "\u{25cf}");
+        assert_eq!(Some(fg), app.theme.presence_style(Status::Online).fg);
+        assert!(!modifier.contains(Modifier::REVERSED), "{modifier:?}");
+        let (_, name) = cell_of(&app, "alice");
+        assert!(name.contains(Modifier::REVERSED));
+    }
+
+    #[test]
+    fn a_status_change_while_the_box_is_open_moves_nothing() {
+        use crate::action::Action;
+        let mut app = with_statuses();
+        type_text(&mut app, "@");
+        press(&mut app, "<Down>");
+        let before = box_rows(&app);
+        crate::app::update::update(
+            &mut app,
+            Action::PresenceChanged {
+                username: "alice".to_string(),
+                status: Status::Offline,
+            },
+        );
+        let after = box_rows(&app);
+        assert_eq!(before.len(), after.len());
+        let blank = |rows: &[String]| -> Vec<String> {
+            rows.iter()
+                .map(|r| r.replace(['\u{25cf}', '\u{25cb}'], " "))
+                .collect()
+        };
+        assert_eq!(blank(&before), blank(&after));
+        assert!(row_of(&after, "Alice").contains("alice \u{25cb}"));
+        assert!(row_of(&before, "Alice").contains("alice \u{25cf}"));
+    }
+
+    #[test]
+    fn the_people_box_with_dots() {
+        let mut app = with_statuses();
+        type_text(&mut app, "@");
+        insta::assert_snapshot!(render_to_string(&app, 80, 24));
+    }
+
+    #[test]
+    fn the_real_name_column_does_not_move_while_the_list_scrolls() {
+        let mut members: Vec<(String, Option<String>)> = (0..12)
+            .map(|i| (format!("u{i:02}"), Some(format!("Real {i:02}"))))
+            .collect();
+        members.push((
+            "a_much_longer_username".to_string(),
+            Some("Last One".to_string()),
+        ));
+        members.push(("me".to_string(), None));
+        let refs: Vec<(&str, Option<&str>)> = members
+            .iter()
+            .map(|(u, n)| (u.as_str(), n.as_deref()))
+            .collect();
+        let mut app = app_with(&refs);
+        app.presence = Presence::with(&[("u00", Status::Online)], true);
+        type_text(&mut app, "@");
+        let column = |app: &App| {
+            let rows = box_rows(app);
+            let row = rows
+                .iter()
+                .find(|r| r.contains("Real "))
+                .expect("a real name");
+            row.find("Real ").expect("real name")
+        };
+        let top = column(&app);
+        for _ in 0..12 {
+            press(&mut app, "<Down>");
+        }
+        assert_eq!(column(&app), top);
     }
 }

@@ -132,8 +132,9 @@ pub struct Settings {
     /// config.toml key `link_preview`: `"compact"` (default), `"normal"` or `"off"`.
     pub link_preview: LinkPreviewMode,
     /// config.toml key `author_presence`: draw the presence dot after the author of each message
-    /// (see the `message-author-presence` spec). On by default; off draws no dot and reserves no
-    /// column. The dots of the sidebar and the room switcher are not affected.
+    /// and after the people in the mention box (see the `message-author-presence` and
+    /// `mention-autocomplete` specs). On by default; off draws no dot and reserves no column. The
+    /// dots of the sidebar and the room switcher are not affected.
     pub author_presence: bool,
     /// config.toml key `inline_images`: draw image attachments inline (and fetch them) where the
     /// terminal can show images. On by default.
