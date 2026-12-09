@@ -20,6 +20,11 @@ It asks:
       events reached the dev user's socket: collection, event-name kind, and the shape of the
       arguments (numbers, status words, and placeholders for alice's id and name).
   D3  alice is set back to online.
+  D4  alice connects over DDP (her presence is then real, not computed offline for want of a
+      connection), and the REST list is asked with several ids at once (R2a-R2c).
+  D5  with alice connected she sets away, busy, offline, then online. For each step: the events
+      on the dev socket (with the numeric status code) and the status word REST gives, so each
+      code is paired with its word.
 
 Output rule: every line goes through out(). A line holds only a probe id, an endpoint, a status
 code, key names, counts, the four status words, small integers and yes/no flags. Never a
@@ -43,6 +48,7 @@ out = ddp.out
 fail = ddp.fail
 STATUS_WORDS = ("online", "away", "busy", "offline")
 ALICE = {"id": None}
+BOB = {"id": None}
 
 
 def desc(value, depth=0):
@@ -58,8 +64,12 @@ def desc(value, depth=0):
             return "empty-str"
         if ALICE["id"] and value == ALICE["id"]:
             return "<alice-id>"
+        if BOB["id"] and value == BOB["id"]:
+            return "<bob-id>"
         if value == "alice":
             return "<alice-name>"
+        if value == "bob":
+            return "<bob-name>"
         return "str"
     if value is None:
         return "null"
@@ -96,7 +106,14 @@ def rest_probe(label, path, query, auth):
         else:
             parts.append("status_field=%s" % desc(body.get("status")))
         if "full" in body:
-            parts.append("full=%s" % desc(body.get("full")))
+            full = body.get("full")
+            parts.append("full=%s" % (("true" if full else "false") if isinstance(full, bool) else desc(full)))
+        if isinstance(body.get("users"), list):
+            counts = {}
+            for user in body["users"]:
+                word = status_of(user)
+                counts[word] = counts.get(word, 0) + 1
+            parts.append("statuses=[%s]" % ",".join("%s:%d" % (k, counts[k]) for k in sorted(counts)))
     out(" ".join(parts))
     return status == 200
 
@@ -195,6 +212,50 @@ def main():
     out("D3: alice final status via REST=%s" % (final if final in STATUS_WORDS else "unknown"))
     if final == "online":
         answered += 1
+    # D4: alice connects over DDP with her own token.
+    status, bob_info = ddp.api("GET", "/api/v1/users.info?username=bob", auth=dev)
+    bob_id = ((bob_info or {}).get("user") or {}).get("_id")
+    BOB["id"] = bob_id
+    aws = ddp.WebSocket(parsed.hostname, parsed.port or 80, "/websocket")
+    aws.recv_json(5)
+    aws.send_json({"msg": "connect", "version": "1", "support": ["1", "pre2", "pre1"]})
+    areply = aws.recv_json(5)
+    expected += 1
+    if (areply or {}).get("msg") != "connected":
+        out("D4a: alice DDP connect failed")
+    else:
+        result, error, _ = ddp.ddp_call(aws, "login", [{"resume": alice[1]}], "a1")
+        ok = result is not None and error is None
+        out("D4a: alice DDP login ok=%s" % ("yes" if ok else "no"))
+        if ok:
+            answered += 1
+        msgs = ws.drain(3)
+        events = describe_events(msgs)
+        out("D4b: events_received_when_alice_connects=%d" % len(events))
+        for line in events:
+            out("D4b:   %s" % line)
+        # Several ids at once: alice (connected) and bob (not): which format does the server read?
+        for label, ids in (
+            ("R2a", alice[0]),
+            ("R2b", "%s,%s" % (alice[0], bob_id)),
+            ("R2c", "%s,%s" % (bob_id, alice[0])),
+        ):
+            expected += 1
+            if rest_probe(label, "/api/v1/users.presence", {"ids": ids}, dev):
+                answered += 1
+        # D5: the statuses, with alice connected.
+        for step, word in (("a", "away"), ("b", "busy"), ("c", "offline"), ("d", "online")):
+            expected += 1
+            status, _ = ddp.api("POST", "/api/v1/users.setStatus", {"status": word, "message": ""}, auth=alice)
+            msgs = ws.drain(3)
+            _, body = ddp.api("GET", "/api/v1/users.getStatus?userId=" + alice[0], auth=dev)
+            got = (body or {}).get("status") if isinstance(body, dict) else None
+            out("D5%s: alice setStatus %s -> status=%d rest_status=%s" % (step, word, status, got if got in STATUS_WORDS else "unknown"))
+            if status == 200:
+                answered += 1
+            for line in describe_events(msgs):
+                out("D5%s:   %s" % (step, line))
+        aws.sock.close()
     out("subscriptions accepted: [%s]" % ",".join(subscribed) if subscribed else "subscriptions accepted: none")
     if answered == expected:
         out("PROBE OK")

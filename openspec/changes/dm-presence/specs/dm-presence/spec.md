@@ -51,11 +51,15 @@ A DM whose status has not been received yet, or that the server gave none for, S
 - **THEN** the dot appears and the glyph and the name do not move
 
 ### Requirement: Initial statuses
-When the room list is loaded, the client SHALL ask the server for the status of the users of the listed DMs, and SHALL do so again after a reconnect. A failed request SHALL show nothing, SHALL leave known statuses as they are, and SHALL be retried at the next load or reconnect.
+When the room list is loaded, the client SHALL ask the server for the statuses of the users and keep only those of the listed DMs, and SHALL do so again after a reconnect. A DM user the server does not list as present SHALL be shown offline. A failed request SHALL show nothing, SHALL leave known statuses as they are, and SHALL be retried at the next load or reconnect.
 
 #### Scenario: Load
 - **WHEN** the room list loads with DMs
 - **THEN** the statuses of those users are requested and shown when they arrive
+
+#### Scenario: Not listed
+- **WHEN** the server's answer lists present users and a DM's user is not among them
+- **THEN** that DM is shown offline
 
 #### Scenario: Request fails
 - **WHEN** the presence request fails
@@ -87,7 +91,7 @@ The room switcher SHALL draw a DM with the same dot as the sidebar.
 - **THEN** the entry shows the dot in the busy style
 
 ### Requirement: Presence is private
-Usernames and their statuses SHALL NOT be written to logs or error text. The requests SHALL be made with the user's own token and only for the users of the listed DMs.
+Usernames and their statuses SHALL NOT be written to logs or error text. The requests SHALL be made with the user's own token, and every status of a user who has no DM SHALL be dropped as soon as it arrives.
 
 #### Scenario: Debug output
 - **WHEN** presence data is formatted for debugging

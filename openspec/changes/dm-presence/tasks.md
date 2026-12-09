@@ -2,8 +2,8 @@
 
 ## 1. Spike: which presence API the server speaks
 
-- [ ] 1.1 Write the check commands for the user to run against their local Docker server (8.9.1 and 9.0.0) only, and ask for the non-secret result (endpoint that answers, stream name, event shape with usernames replaced). Verify the answer is recorded in design.md under "Which stream".
-- [ ] 1.2 Save a fixture of each response shape under `src/api/fixtures/` with fake usernames, and verify no real name or token is in it.
+- [x] 1.1 Write the check commands for the user to run against their local Docker server (8.9.1 and 9.0.0) only, and ask for the non-secret result (endpoint that answers, stream name, event shape with usernames replaced). Verify the answer is recorded in design.md under "Which API". (Measured on 8.9.1; 9.0.0 would not start locally, and away and busy codes are still to be confirmed at 5.1.)
+- [x] 1.2 Save a fixture of the REST answer under `src/api/fixtures/users_presence.json` with fake usernames (the stream event's shape is written inline in the `events.rs` tests), and verify no real name or token is in either.
 
 ## 2. Data and state
 
@@ -13,9 +13,9 @@
 
 ## 3. Fetching and live updates
 
-- [ ] 3.1 Add the REST request and wire type for the DM users' statuses, with the user's own token, chunked for long lists; verify with a test over the fixture, including a failed request that leaves known statuses alone.
-- [ ] 3.2 Request statuses when the room list loads and after a reconnect, as an `Effect`; verify with an app test that the effect is emitted with only DM usernames.
-- [ ] 3.3 Subscribe to the presence stream chosen in 1.1 and map its events to the action in `src/realtime/events.rs`; verify with `src/realtime/tests.rs` cases for a change, a malformed event and a user with no DM.
+- [x] 3.1 Add the REST request (`GET users.presence`, one call with no parameters) and its wire type, with the user's own token, cutting the answer down to the DM users; verify with a test over the fixture, including a user who is not listed, a status word that is not known and a failed request that leaves known statuses alone.
+- [x] 3.2 Request statuses when the room list loads and after a reconnect, as an `Effect`; verify with an app test that the effect is emitted with only DM usernames.
+- [x] 3.3 Subscribe to the presence stream chosen in 1.1 (`stream-notify-logged` `user-status`) and map its events to the action in `src/realtime/events.rs`; verify with `src/realtime/tests.rs` cases for a change, a malformed event and a user with no DM.
 - [x] 3.4 Clear the map when the connection is lost; verify with a reducer test that dots go away on disconnect and return after the refetch.
 
 ## 4. Drawing and theme
