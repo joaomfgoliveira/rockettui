@@ -134,6 +134,8 @@ pub async fn run(
     app.effects.push(Effect::LoadMe);
     // The emoji box's picks and skin tone, once per run.
     app.effects.push(Effect::LoadRecents);
+    // The room info banner's saved choice, once per run.
+    app.effects.push(Effect::LoadRoomInfoFlag);
     let mut batch: Vec<Action> = Vec::new();
     let started = tokio::time::Instant::now();
     // Armed only after a key leaves a count or sequence pending; the reducer never sees a clock.

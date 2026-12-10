@@ -273,6 +273,7 @@ fn reduce(app: &mut App, action: Action) {
         Action::SiteUrlLoaded(url) => quote::on_site_url(app, Some(url)),
         Action::SiteUrlFailed => quote::on_site_url(app, None),
         Action::RecentsLoaded(loaded) => app.emoji_recents.merge_loaded(loaded),
+        Action::RoomInfoFlagLoaded(on) => room_info::on_flag_loaded(app, on),
         Action::EmojiImageReady { emoji, image } => emoji::on_image_ready(app, emoji, image),
         Action::EmojiImageFailed(emoji) => emoji::on_image_failed(app, emoji),
         Action::AttachmentImageReady { image, decoded } => {

@@ -366,6 +366,12 @@ pub enum Effect {
     /// Write the emoji box's state file. Answers nothing: a file that cannot be written leaves the
     /// picks of the session working in memory. Needs no server.
     SaveRecents(crate::app::emoji_recents::Recents),
+    /// Read the room info banner's flag (`room-info` under the state directory). Answers
+    /// `Action::RoomInfoFlagLoaded`, `false` when the file is missing or unusable. Needs no server.
+    LoadRoomInfoFlag,
+    /// Write the room info banner's flag. Answers nothing: a file that cannot be written leaves the
+    /// flag working for the session. Needs no server.
+    SaveRoomInfoFlag(bool),
     /// Get the image of one custom emoji: from the disk cache when it holds this `etag`, else with
     /// `GET <server>/emoji-custom/<name>.<ext>`, then decode it. Answers
     /// `Action::EmojiImageReady` or `Action::EmojiImageFailed`.
@@ -438,6 +444,19 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
             let dir = state_dir_from_env();
             let _ =
                 tokio::task::spawn_blocking(move || save_recents(dir.as_deref(), &recents)).await;
+            return Vec::new();
+        }
+        Effect::LoadRoomInfoFlag => {
+            let dir = state_dir_from_env();
+            let flag = tokio::task::spawn_blocking(move || load_room_info_flag(dir.as_deref()))
+                .await
+                .unwrap_or_default();
+            return vec![Action::RoomInfoFlagLoaded(flag)];
+        }
+        Effect::SaveRoomInfoFlag(flag) => {
+            let dir = state_dir_from_env();
+            let _ = tokio::task::spawn_blocking(move || save_room_info_flag(dir.as_deref(), flag))
+                .await;
             return Vec::new();
         }
         Effect::OpenFile { command, file } => return vec![open_file(command, file).await],
@@ -531,6 +550,8 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
                 | Effect::LoadPresence
                 | Effect::LoadRecents
                 | Effect::SaveRecents(_)
+                | Effect::LoadRoomInfoFlag
+                | Effect::SaveRoomInfoFlag(_)
                 | Effect::StartVideo(_) => {
                     return Vec::new();
                 }
@@ -859,6 +880,8 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
         // Started by `spawn`, which has the channel the frames go to.
         Effect::LoadRecents
         | Effect::SaveRecents(_)
+        | Effect::LoadRoomInfoFlag
+        | Effect::SaveRoomInfoFlag(_)
         | Effect::OpenFile { .. }
         | Effect::OpenUrl { .. }
         | Effect::Notify(_)
@@ -1194,6 +1217,63 @@ pub fn save_recents(
     true
 }
 
+/// The room info banner's file under the state directory: `on` or `off`.
+const ROOM_INFO_FILE: &str = "room-info";
+
+/// Longest file read for the flag: the file is a few bytes, so anything larger is not ours.
+const ROOM_INFO_MAX_BYTES: u64 = 64;
+
+/// Read the room info banner's flag from `dir`. True only when the file is a small regular file
+/// whose trimmed text is exactly `on`; a missing, unreadable, oversized or other file is `false`,
+/// never an error, and nothing from it is logged.
+pub fn load_room_info_flag(dir: Option<&std::path::Path>) -> bool {
+    use std::io::Read;
+    let Some(path) = dir.map(|d| d.join(ROOM_INFO_FILE)) else {
+        return false;
+    };
+    let Ok(meta) = std::fs::metadata(&path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() > ROOM_INFO_MAX_BYTES {
+        return false;
+    }
+    let mut text = String::new();
+    let read = std::fs::File::open(&path)
+        .and_then(|file| file.take(ROOM_INFO_MAX_BYTES + 1).read_to_string(&mut text));
+    read.is_ok() && text.len() as u64 <= ROOM_INFO_MAX_BYTES && text.trim() == "on"
+}
+
+/// Write the room info banner's flag in `dir`, as `save_recents` writes its file: a temporary file
+/// readable by its owner only, renamed over the real one. Returns whether it was written; the caller
+/// ignores a failure.
+pub fn save_room_info_flag(dir: Option<&std::path::Path>, flag: bool) -> bool {
+    use std::io::Write;
+    let Some(dir) = dir else {
+        return false;
+    };
+    if std::fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let target = dir.join(ROOM_INFO_FILE);
+    let temp = dir.join(format!(".{ROOM_INFO_FILE}.{}.tmp", std::process::id()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let text = if flag { "on\n" } else { "off\n" };
+    let written = options
+        .open(&temp)
+        .and_then(|mut file| file.write_all(text.as_bytes()));
+    if written.is_err() || std::fs::rename(&temp, &target).is_err() {
+        let _ = std::fs::remove_file(&temp);
+        return false;
+    }
+    true
+}
+
 /// The emoji cache directory from the environment, `None` when there is no usable one.
 fn cache_dir_from_env() -> Option<std::path::PathBuf> {
     crate::emoji_image::cache_dir(std::env::var_os("XDG_CACHE_HOME"), std::env::var_os("HOME"))
@@ -1387,6 +1467,74 @@ mod tests {
 
     fn recents_dir(tag: &str) -> std::path::PathBuf {
         crate::test_util::temp_config_dir(tag, &[])
+    }
+
+    #[test]
+    fn the_room_info_flag_survives_a_save_and_a_load() {
+        let dir = recents_dir("room-info-roundtrip");
+        let inner = dir.join("state").join("rockettui");
+        assert!(!load_room_info_flag(Some(&inner)), "no file means off");
+        assert!(save_room_info_flag(Some(&inner), true));
+        assert!(load_room_info_flag(Some(&inner)));
+        assert!(save_room_info_flag(Some(&inner), false));
+        assert!(!load_room_info_flag(Some(&inner)));
+        let names: Vec<_> = std::fs::read_dir(&inner)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, [std::ffi::OsString::from("room-info")]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unusable_room_info_file_means_off() {
+        let dir = recents_dir("room-info-bad");
+        let file = dir.join("room-info");
+        for text in ["", "off", "ON", "on please", "yes", "1", "\u{0}on"] {
+            std::fs::write(&file, text).unwrap();
+            assert!(!load_room_info_flag(Some(&dir)), "{text:?}");
+        }
+        std::fs::write(&file, "on\n").unwrap();
+        assert!(
+            load_room_info_flag(Some(&dir)),
+            "a newline after on is fine"
+        );
+        std::fs::write(&file, format!("on{}", " ".repeat(200))).unwrap();
+        assert!(!load_room_info_flag(Some(&dir)), "too large to be ours");
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert!(!load_room_info_flag(Some(&dir)), "a directory is not read");
+        assert!(!load_room_info_flag(None), "no state directory");
+        assert!(
+            !save_room_info_flag(None, true),
+            "nothing is written without one"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_room_info_file_is_readable_by_its_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = recents_dir("room-info-mode");
+        assert!(save_room_info_flag(Some(&dir), true));
+        let mode = std::fs::metadata(dir.join("room-info"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn loading_the_room_info_flag_needs_no_server() {
+        // Read only: a save would write to the real state directory, so it is covered by
+        // `save_room_info_flag` on a temporary one.
+        let actions = run(Err(ApiError::Unauthorized), Effect::LoadRoomInfoFlag).await;
+        assert!(matches!(
+            actions.as_slice(),
+            [Action::RoomInfoFlagLoaded(_)]
+        ));
     }
 
     #[test]

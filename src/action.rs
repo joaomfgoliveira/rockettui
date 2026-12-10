@@ -352,6 +352,9 @@ pub enum Action {
     /// The emoji box's state file was read (`Effect::LoadRecents`): empty when it was missing or
     /// unusable.
     RecentsLoaded(crate::app::emoji_recents::Recents),
+    /// The room info banner's saved flag was read (`Effect::LoadRoomInfoFlag`): `false` when the
+    /// file was missing or unusable.
+    RoomInfoFlagLoaded(bool),
     /// The image of a custom emoji was fetched and decoded (`Effect::FetchEmojiImage`).
     EmojiImageReady {
         emoji: crate::effect::EmojiRef,
@@ -710,6 +713,7 @@ impl std::fmt::Debug for Action {
             Action::SiteUrlLoaded(url) => write!(f, "SiteUrlLoaded(<{}> bytes)", url.len()),
             Action::SiteUrlFailed => write!(f, "SiteUrlFailed"),
             Action::RecentsLoaded(recents) => write!(f, "RecentsLoaded({recents:?})"),
+            Action::RoomInfoFlagLoaded(on) => write!(f, "RoomInfoFlagLoaded({on})"),
             Action::EmojiImageReady { emoji, image } => {
                 write!(f, "EmojiImageReady({emoji:?}, {image:?})")
             }
