@@ -259,6 +259,7 @@ mod tests {
             attachments: Vec::new(),
             quote: None,
             previews: Vec::new(),
+            blocks: Vec::new(),
         }
     }
 

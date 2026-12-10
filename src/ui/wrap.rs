@@ -42,7 +42,7 @@ pub fn wrap_body(text: &str, width: usize) -> Vec<String> {
 
 /// `wrap_body` for text that is already sanitized, and so may hold the client's own emoji cells
 /// (`ui::emoji`), which sanitising would remove.
-fn wrap_clean(clean: &str, width: usize) -> Vec<String> {
+pub(crate) fn wrap_clean(clean: &str, width: usize) -> Vec<String> {
     let mut rows: Vec<String> = textwrap::wrap(clean, width.max(1))
         .into_iter()
         .map(Cow::into_owned)
@@ -448,6 +448,8 @@ fn body_rows(
     ));
     // The link previews come after the attachments and before the reactions.
     rows.extend(crate::ui::link_preview::rows(msg, width, ctx));
+    // The blocks an app attached (a poll) come after the previews.
+    rows.extend(crate::ui::app_blocks::rows(msg, width, ctx));
     rows.extend(reaction_rows(msg, width, ctx));
     rows.extend(thread_rows(msg, width, ctx));
     rows
@@ -1168,7 +1170,7 @@ fn reaction_rows(msg: &Message, width: usize, ctx: &RowCtx) -> Vec<Vec<Span<'sta
 /// this row it is the one plain span. A search match that crosses a wrap boundary is found in
 /// neither row and so is not highlighted (it still counts when jumping, which looks at the whole
 /// body).
-fn highlight_row(
+pub(crate) fn highlight_row(
     row: String,
     body_style: ratatui::style::Style,
     query: Option<&str>,
@@ -1367,6 +1369,7 @@ mod tests {
             refs: None,
             quote: None,
             previews: Vec::new(),
+            blocks: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
             id: "m-0".to_string(),
@@ -2122,6 +2125,7 @@ mod tests {
             refs: None,
             quote: None,
             previews: Vec::new(),
+            blocks: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
             ..msg(author, body)
@@ -2237,6 +2241,7 @@ mod tests {
             refs: None,
             quote: None,
             previews: Vec::new(),
+            blocks: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
             ..deleted("alice")
@@ -2295,6 +2300,7 @@ mod tests {
             refs: None,
             quote: None,
             previews: Vec::new(),
+            blocks: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
             id: format!("m{ts}"),
@@ -5440,6 +5446,7 @@ mod grouping_tests {
             refs: None,
             quote: None,
             previews: Vec::new(),
+            blocks: Vec::new(),
             attachments: Vec::new(),
         }
     }

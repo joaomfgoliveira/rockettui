@@ -68,6 +68,8 @@ pub const ELEMENT_PATHS: &[&str] = &[
     "messages.heading",
     "messages.quote",
     "messages.link_preview",
+    "messages.poll_bar",
+    "messages.poll_bar_empty",
     "messages.code_block",
     "messages.rule",
     "messages.list_marker",
@@ -349,6 +351,10 @@ pub struct Theme {
     pub messages_quote: Style,
     /// The text of a link preview: what the server fetched for a link of the message.
     pub messages_link_preview: Style,
+    /// The filled part of a poll's vote bar (`message-app-blocks`).
+    pub messages_poll_bar: Style,
+    /// The empty part of a poll's vote bar.
+    pub messages_poll_bar_empty: Style,
     /// The lines of a fenced code block.
     pub messages_code_block: Style,
     /// A horizontal rule (`---`).
@@ -473,6 +479,8 @@ impl Default for Theme {
             messages_heading: plain.add_modifier(Modifier::BOLD),
             messages_quote: plain.fg(Color::DarkGray),
             messages_link_preview: plain.add_modifier(Modifier::DIM),
+            messages_poll_bar: plain.fg(Color::Green),
+            messages_poll_bar_empty: plain.fg(Color::DarkGray),
             messages_code_block: plain.fg(Color::LightRed),
             messages_rule: plain.fg(Color::DarkGray),
             messages_list_marker: plain.fg(Color::LightCyan),
@@ -617,6 +625,8 @@ impl Theme {
             ("messages", "heading") => Some(&mut self.messages_heading),
             ("messages", "quote") => Some(&mut self.messages_quote),
             ("messages", "link_preview") => Some(&mut self.messages_link_preview),
+            ("messages", "poll_bar") => Some(&mut self.messages_poll_bar),
+            ("messages", "poll_bar_empty") => Some(&mut self.messages_poll_bar_empty),
             ("messages", "code_block") => Some(&mut self.messages_code_block),
             ("messages", "rule") => Some(&mut self.messages_rule),
             ("messages", "list_marker") => Some(&mut self.messages_list_marker),
@@ -1186,8 +1196,8 @@ mod tests {
     fn every_element_is_themeable() {
         assert_eq!(
             ELEMENT_PATHS.len(),
-            87,
-            "17 chrome and border paths, the seventeen messages and thread elements, the two thread badge elements, the four presence elements and the thread unread mark, the five help elements, the four context elements, the search match, the three results elements, the five reactions popup elements and the eleven picker elements, the four mention and channel elements the five markdown elements, the five block elements, the two table elements and the link preview element"
+            89,
+            "17 chrome and border paths, the seventeen messages and thread elements, the two thread badge elements, the four presence elements and the thread unread mark, the five help elements, the four context elements, the search match, the three results elements, the five reactions popup elements and the eleven picker elements, the four mention and channel elements the five markdown elements, the five block elements, the two table elements and the link preview element and the two poll bar elements"
         );
         let mut toml = String::new();
         for (i, path) in ELEMENT_PATHS.iter().enumerate() {
@@ -1538,6 +1548,19 @@ mod tests {
         assert_eq!(theme.messages_quote.fg, Some(Color::Cyan));
         assert_eq!(theme.messages_rule.fg, Some(Color::Gray));
         assert_eq!(theme.messages_list_marker.fg, Some(Color::Green));
+    }
+
+    #[test]
+    fn the_poll_bar_elements_are_themeable() {
+        let t = Theme::default();
+        assert_eq!(t.messages_poll_bar.fg, Some(Color::Green));
+        assert_eq!(t.messages_poll_bar_empty.fg, Some(Color::DarkGray));
+        let (theme, out) = parse_str(
+            "[messages.poll_bar]\nfg = \"cyan\"\n[messages.poll_bar_empty]\nfg = \"red\"\n",
+        );
+        assert!(out.is_empty(), "{out:?}");
+        assert_eq!(theme.messages_poll_bar.fg, Some(Color::Cyan));
+        assert_eq!(theme.messages_poll_bar_empty.fg, Some(Color::Red));
     }
 
     #[test]

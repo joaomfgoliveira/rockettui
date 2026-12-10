@@ -110,6 +110,7 @@ fn message_in_state(send: SendState) -> Message {
         refs: None,
         quote: None,
         previews: Vec::new(),
+        blocks: Vec::new(),
         attachments: Vec::new(),
         reactions: Vec::new(),
         id: "m1".to_string(),

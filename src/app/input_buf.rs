@@ -27,7 +27,8 @@ pub const MAX_CHIPS: usize = 5;
 
 /// The character that stands for image chip `n` in the text of a draft.
 fn chip_char(n: u32) -> Option<char> {
-    (1..=CHIP_LAST - CHIP_FIRST).contains(&n)
+    (1..=CHIP_LAST - CHIP_FIRST)
+        .contains(&n)
         .then(|| char::from_u32(CHIP_FIRST + n))
         .flatten()
 }

@@ -189,6 +189,7 @@ mod tests {
             refs: None,
             quote: None,
             previews: Vec::new(),
+            blocks: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
             id: id.to_string(),
@@ -434,6 +435,7 @@ mod tests {
             refs: None,
             quote: None,
             previews: Vec::new(),
+            blocks: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
             ..msg(room, id, ts)
@@ -473,6 +475,31 @@ mod tests {
         let held = &app.messages[&room][1];
         assert_eq!(held.previews.len(), 1);
         assert_eq!(held.previews[0].url, "https://b.example");
+    }
+
+    #[test]
+    fn a_vote_rewrites_the_blocks_without_an_edit() {
+        let mut app = open_general(3);
+        let room = rid("r-general");
+        let block = |t: &str| crate::data::AppBlock::Text {
+            text: t.to_string(),
+            dim: true,
+            action: None,
+        };
+        let mut first = app.messages[&room][1].clone();
+        first.blocks = vec![block("0 votes")];
+        update(&mut app, Action::RtMessage(first));
+        assert_eq!(app.messages[&room][1].blocks, vec![block("0 votes")]);
+        let mut vote = app.messages[&room][1].clone();
+        vote.blocks = vec![block("1 vote")];
+        update(&mut app, Action::RtMessage(vote));
+        let held = &app.messages[&room][1];
+        assert_eq!(held.blocks, vec![block("1 vote")]);
+        assert!(!held.edited, "a vote is not an edit");
+        let mut bare = held.clone();
+        bare.blocks.clear();
+        update(&mut app, Action::RtMessage(bare));
+        assert!(app.messages[&room][1].blocks.is_empty());
     }
 
     #[test]
