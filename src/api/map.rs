@@ -7,8 +7,8 @@ use crate::api::wire::{ApiDate, WireMsg, WirePrefs, WireRoom, WireSub};
 use crate::api::{HistoryPage, SearchHits, THREAD_ROW_TEXT_CHARS, ThreadRow};
 use crate::data::{
     AppBlock, Attachment, AttachmentKind, BlockAction, CustomEmoji, Folder, FolderId, LinkPreview,
-    Message, MessageKind, NotifyLevel, NotifyPrefs, Press, Quote, Reaction, Refs, Room, RoomId,
-    RoomInfo, RoomKind, SendState, ThreadUnread, Unread,
+    MenuOption, Message, MessageKind, NotifyLevel, NotifyPrefs, Press, Quote, Reaction, Refs, Room,
+    RoomId, RoomInfo, RoomKind, SendState, ThreadUnread, Unread,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -364,6 +364,49 @@ fn first_id(key: &str, a: &serde_json::Value, b: &serde_json::Value) -> Option<S
         .map(str::to_string)
 }
 
+/// The options of an `overflow` menu that can be chosen: ids as for a button (`actionId` from the
+/// menu, `appId` and `blockId` from the menu else the block) and the option's string `value`. A
+/// menu with a `confirm` dialog gives none, and an option with a `url`, no text or no string value
+/// is skipped.
+fn menu_options(menu: &serde_json::Value, block: &serde_json::Value) -> Vec<MenuOption> {
+    let ids = (menu.get("confirm").is_none())
+        .then(|| {
+            Some((
+                first_id("appId", menu, block).filter(|a| is_plain_id(a))?,
+                first_id("blockId", menu, block)?,
+                first_id("actionId", menu, block)?,
+            ))
+        })
+        .flatten();
+    let (Some((app_id, block_id, action_id)), Some(serde_json::Value::Array(options))) =
+        (ids, menu.get("options"))
+    else {
+        return Vec::new();
+    };
+    options
+        .iter()
+        .filter_map(|option| {
+            if option.get("url").is_some_and(|u| !u.is_null()) {
+                return None;
+            }
+            let value = option.get("value")?.as_str()?;
+            Some(MenuOption {
+                text: block_text(option.get("text"))?,
+                press: Press {
+                    app_id: app_id.clone(),
+                    block_id: block_id.clone(),
+                    action_id: action_id.clone(),
+                    value: serde_json::Value::String(value.to_string()),
+                },
+            })
+        })
+        .take(MAX_MENU_OPTIONS)
+        .collect()
+}
+
+/// Most options kept for one menu.
+const MAX_MENU_OPTIONS: usize = 20;
+
 /// A button as a label and, when it can be pressed, its ids: `appId` and `blockId` from the element
 /// else from its `block`, `actionId` from the element, `value` as the element has it. A button with
 /// a `confirm` dialog, a missing id or an `appId` that is not a plain id has a label only. An
@@ -390,9 +433,17 @@ fn block_action(
                     })
                 })
                 .flatten();
-            Some(BlockAction { label, press })
+            Some(BlockAction {
+                label,
+                press,
+                menu: Vec::new(),
+            })
         }
-        "overflow" => Some(BlockAction::label("...")),
+        "overflow" => Some(BlockAction {
+            label: "...".to_string(),
+            press: None,
+            menu: menu_options(accessory, block),
+        }),
         _ => None,
     }
 }
@@ -2569,5 +2620,96 @@ mod tests {
         button["value"] = serde_json::json!(3);
         let press = press_of(vote_section(button, serde_json::json!({}))).unwrap();
         assert_eq!(press.value, serde_json::json!(3));
+    }
+
+    fn finish_menu() -> serde_json::Value {
+        serde_json::json!({
+            "type": "overflow", "actionId": "finish", "appId": "poll-app", "blockId": "b-0",
+            "options": [{"text": plain("Finish the poll"), "value": "finish"}],
+        })
+    }
+
+    fn menu_of(section: serde_json::Value) -> Vec<MenuOption> {
+        match blocks_of(serde_json::json!([section])).into_iter().next() {
+            Some(AppBlock::Text {
+                action: Some(action),
+                ..
+            }) => action.menu,
+            _ => Vec::new(),
+        }
+    }
+
+    fn question(menu: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({"type": "section", "text": plain("Lunch?"), "accessory": menu})
+    }
+
+    #[test]
+    fn the_options_of_a_menu_can_be_chosen_with_the_element_ids() {
+        let menu = menu_of(question(finish_menu()));
+        assert_eq!(menu.len(), 1);
+        assert_eq!(menu[0].text, "Finish the poll");
+        let press = &menu[0].press;
+        assert_eq!(press.app_id, "poll-app");
+        assert_eq!(press.block_id, "b-0");
+        assert_eq!(press.action_id, "finish");
+        assert_eq!(press.value, serde_json::json!("finish"));
+    }
+
+    #[test]
+    fn a_menu_keeps_its_mark_and_has_no_press_of_its_own() {
+        let blocks = blocks_of(serde_json::json!([question(finish_menu())]));
+        match &blocks[0] {
+            AppBlock::Text {
+                action: Some(action),
+                ..
+            } => {
+                assert_eq!(action.label, "...");
+                assert!(action.press.is_none());
+            }
+            _ => panic!("a text with a menu"),
+        }
+    }
+
+    #[test]
+    fn menu_options_that_cannot_be_sent_are_skipped() {
+        let mut menu = finish_menu();
+        menu["options"] = serde_json::json!([
+            {"text": plain("Link"), "value": "x", "url": "https://example.com"},
+            {"text": plain("No value")},
+            {"text": plain("Number"), "value": 3},
+            {"value": "no-text"},
+            {"text": plain("Fine"), "value": "ok"},
+        ]);
+        let options = menu_of(question(menu));
+        assert_eq!(options.len(), 1);
+        assert_eq!(options[0].text, "Fine");
+    }
+
+    #[test]
+    fn a_menu_with_a_confirm_dialog_a_missing_id_or_a_hostile_app_id_gives_no_options() {
+        let mut with_confirm = finish_menu();
+        with_confirm["confirm"] = serde_json::json!({"title": plain("Sure?")});
+        assert!(menu_of(question(with_confirm)).is_empty());
+        for key in ["appId", "blockId", "actionId"] {
+            let mut menu = finish_menu();
+            menu.as_object_mut().unwrap().remove(key);
+            assert!(menu_of(question(menu)).is_empty(), "{key}");
+        }
+        let mut hostile = finish_menu();
+        hostile["appId"] = serde_json::json!("../x");
+        assert!(menu_of(question(hostile)).is_empty());
+    }
+
+    #[test]
+    fn the_menu_ids_may_sit_on_the_block() {
+        let mut menu = finish_menu();
+        let map = menu.as_object_mut().unwrap();
+        map.remove("appId");
+        map.remove("blockId");
+        let mut section = question(menu);
+        section["appId"] = serde_json::json!("poll-app");
+        section["blockId"] = serde_json::json!("b-7");
+        let options = menu_of(section);
+        assert_eq!(options[0].press.block_id, "b-7");
     }
 }

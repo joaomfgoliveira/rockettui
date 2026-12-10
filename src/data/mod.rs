@@ -409,6 +409,9 @@ pub struct BlockAction {
     /// `None` for a menu, and for a button that lacks an id, has a confirmation dialog or names an
     /// app that is not a plain id.
     pub press: Option<Press>,
+    /// The options of an `overflow` menu the client may press, each by its text; empty for a button
+    /// and for a menu with nothing it can send.
+    pub menu: Vec<MenuOption>,
 }
 
 impl BlockAction {
@@ -417,7 +420,22 @@ impl BlockAction {
         BlockAction {
             label: label.to_string(),
             press: None,
+            menu: Vec::new(),
         }
+    }
+}
+
+/// One option of an `overflow` menu: its text and what choosing it sends. Untrusted text.
+#[derive(Clone, PartialEq)]
+pub struct MenuOption {
+    pub text: String,
+    pub press: Press,
+}
+
+/// Redacting `Debug`: nothing of the text or the ids is printed.
+impl std::fmt::Debug for MenuOption {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MenuOption").finish_non_exhaustive()
     }
 }
 
@@ -436,6 +454,7 @@ impl std::fmt::Debug for BlockAction {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("BlockAction")
             .field("press", &self.press.is_some())
+            .field("menu", &self.menu.len())
             .finish_non_exhaustive()
     }
 }
@@ -706,6 +725,15 @@ mod tests {
                     action_id: "SENTINEL-ACTION".to_string(),
                     value: serde_json::json!("SENTINEL-VALUE"),
                 }),
+                menu: vec![MenuOption {
+                    text: "SENTINEL-OPTION".to_string(),
+                    press: Press {
+                        app_id: "SENTINEL-APP".to_string(),
+                        block_id: "SENTINEL-BLOCK".to_string(),
+                        action_id: "SENTINEL-ACTION".to_string(),
+                        value: serde_json::json!("SENTINEL-VALUE"),
+                    },
+                }],
             }),
         }];
         for shown in [

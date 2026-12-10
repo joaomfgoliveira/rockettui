@@ -19,6 +19,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use unicode_width::UnicodeWidthStr;
 
+/// What follows the text of a menu option that waits for its second Enter.
+const CONFIRM: &str = " - Enter again to confirm";
+
 /// Draw the picker when it is open.
 pub fn render(frame: &mut Frame, areas: &Areas, app: &App) {
     let Some(view) = app_actions::view(app) else {
@@ -60,7 +63,9 @@ pub fn render(frame: &mut Frame, areas: &Areas, app: &App) {
         .take(visible)
         .map(|(i, item)| {
             let clean = sanitize_line(item);
-            let mut text = format!(" {}", fit_middle(clean.trim(), width.saturating_sub(2)));
+            let ask = (i == view.selected && view.confirming).then_some(CONFIRM);
+            let room = width.saturating_sub(2 + ask.map_or(0, UnicodeWidthStr::width));
+            let mut text = format!(" {}{}", fit_middle(clean.trim(), room), ask.unwrap_or(""));
             let pad = width.saturating_sub(text.width());
             text.push_str(&" ".repeat(pad));
             let style = if i == view.selected {
@@ -96,6 +101,7 @@ mod tests {
                     action_id: "vote".to_string(),
                     value: serde_json::json!(value),
                 }),
+                menu: Vec::new(),
             }),
         };
         let message = Message {
@@ -104,6 +110,23 @@ mod tests {
             ts: i64::MAX / 4,
             body: "Lunch?".to_string(),
             blocks: vec![
+                AppBlock::Text {
+                    text: "Lunch?".to_string(),
+                    dim: false,
+                    action: Some(BlockAction {
+                        label: "...".to_string(),
+                        press: None,
+                        menu: vec![crate::data::MenuOption {
+                            text: "Finish the poll".to_string(),
+                            press: Press {
+                                app_id: "poll-app".to_string(),
+                                block_id: "b-0".to_string(),
+                                action_id: "finish".to_string(),
+                                value: serde_json::json!("finish"),
+                            },
+                        }],
+                    }),
+                },
                 option("Pizza", "0"),
                 AppBlock::Rule,
                 option("Sushi", "1"),
@@ -123,6 +146,18 @@ mod tests {
         press(&mut app, "ga");
         let shown = render_to_string(&app, 80, 24);
         assert!(shown.contains("Pizza") && shown.contains("Sushi") && shown.contains("Salad"));
+        insta::assert_snapshot!(shown);
+    }
+
+    #[test]
+    fn a_menu_option_waiting_for_its_second_enter_says_so_80x24() {
+        let mut app = poll_app();
+        press(&mut app, "ga<CR>");
+        let shown = render_to_string(&app, 80, 24);
+        assert!(
+            shown.contains("Finish the poll - Enter again to confirm"),
+            "{shown}"
+        );
         insta::assert_snapshot!(shown);
     }
 
