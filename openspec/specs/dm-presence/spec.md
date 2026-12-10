@@ -7,22 +7,15 @@ Shows whether the other person in a direct message is online, away, busy or offl
 ## Requirements
 
 ### Requirement: Presence dot on direct messages
-Each direct message row in the sidebar SHALL show a presence dot before the kind glyph, as in `● @alice`, when the other user's status is known. The dot SHALL be drawn by the client from the status, never taken from the server's text. Rows of other kinds (channels, groups, discussions, teams) SHALL NOT show a dot.
+Each direct message row in the sidebar SHALL show a presence dot before the name, as in `● alice`, when the other user's status is known. A direct message row SHALL show no kind glyph. The dot SHALL be drawn by the client from the status, never taken from the server's text. Rows of other kinds (channels, groups, discussions, teams) SHALL NOT show a dot.
 
 #### Scenario: Online DM
 - **WHEN** the other user of a DM is online
-- **THEN** the DM row shows the dot in the online style before the kind glyph and the name
+- **THEN** the DM row shows the dot in the online style before the name, and no `@`
 
 #### Scenario: Channel
 - **WHEN** a room is a channel, group, discussion or team
 - **THEN** its row shows no presence dot
-
-### Requirement: Kind glyphs stay aligned
-Every room row in the sidebar and the room switcher, whatever its kind, SHALL reserve the column of the presence dot before its kind glyph, so the glyphs `#`, `&`, `~`, `+` and `@` of the rows of one section start in the same column whether or not a row can show a dot.
-
-#### Scenario: Mixed rows
-- **WHEN** a section lists a channel and a DM
-- **THEN** their kind glyphs are in the same column and the DM's dot is to the left of its glyph
 
 ### Requirement: Four statuses
 The dot SHALL distinguish online, away, busy and offline by its style, and offline SHALL also use a hollow dot, so it is told apart without colour. A status the client does not recognise SHALL be treated as unknown, not as offline.
@@ -40,15 +33,15 @@ The dot SHALL distinguish online, away, busy and offline by its style, and offli
 - **THEN** the row is drawn as if the status were unknown
 
 ### Requirement: Unknown status draws no dot
-A DM whose status has not been received yet, or that the server gave none for, SHALL be drawn with no dot and SHALL NOT be shown as offline. The space the dot would take SHALL stay reserved (see Kind glyphs stay aligned).
+A DM whose status has not been received yet, or that the server gave none for, SHALL be drawn with no dot and SHALL NOT be shown as offline. The space the dot would take SHALL stay reserved on the DM row (see Dot column).
 
 #### Scenario: Before the first answer
 - **WHEN** the sidebar is first drawn and no presence has arrived
-- **THEN** DM rows show no dot and their glyphs and names line up with every other row
+- **THEN** DM rows show no dot and their names start where they will start once the dot is there
 
 #### Scenario: Status arrives
 - **WHEN** the first status for a DM arrives
-- **THEN** the dot appears and the glyph and the name do not move
+- **THEN** the dot appears and the name does not move
 
 ### Requirement: Initial statuses
 When the room list is loaded, the client SHALL ask the server for the statuses of its users and keep every status it is given, whether or not the user has a direct message, and SHALL do so again after a reconnect. When the server's answer is complete, a user it does not list SHALL be shown offline. A failed request SHALL show nothing new, SHALL leave known statuses as they are, and SHALL be retried at the next load or reconnect.
@@ -96,3 +89,10 @@ Usernames and their statuses SHALL NOT be written to logs or error text. The req
 #### Scenario: Debug output
 - **WHEN** presence data is formatted for debugging
 - **THEN** neither the usernames nor the statuses appear
+
+### Requirement: Dot column
+Only direct message rows SHALL reserve the column of the presence dot. The glyph of every other kind SHALL start in the column where a DM's dot starts, in the sidebar and in the room switcher, whether or not a status is known.
+
+#### Scenario: Mixed rows
+- **WHEN** a section lists a channel and a DM with a known status
+- **THEN** the channel's `#` is in the same column as the DM's dot
