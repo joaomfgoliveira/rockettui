@@ -10,8 +10,9 @@
 //! cursor is never next to a hidden delimiter, so a motion never steps over one unseen, and the
 //! wrapping, the cursor column and the scroll all follow from the widths with no other code path.
 use crate::app::emoji::{EmojiView, Graphics, Look};
+use crate::clipboard::ClipboardImage;
 use crate::ui::emoji::{Found, custom_cells, lookup_found, shortcode_spans};
-use crate::ui::sanitize::{sanitize, sanitize_line};
+use crate::ui::sanitize::{CHIP_FIRST, CHIP_LAST, sanitize, sanitize_line};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -21,6 +22,42 @@ pub const MAX_INPUT_BYTES: usize = 64 * 1024;
 pub const MAX_INPUT_ROWS: u16 = 5;
 /// Columns a drawn custom emoji takes, as in a message.
 const EMOJI_WIDTH: usize = 2;
+/// Most image chips a draft holds at once.
+pub const MAX_CHIPS: usize = 5;
+
+/// The character that stands for image chip `n` in the text of a draft.
+fn chip_char(n: u32) -> Option<char> {
+    (1..=CHIP_LAST - CHIP_FIRST).contains(&n)
+        .then(|| char::from_u32(CHIP_FIRST + n))
+        .flatten()
+}
+
+/// The number of the chip a character stands for.
+pub fn chip_number(c: char) -> Option<u32> {
+    let code = c as u32;
+    (code > CHIP_FIRST && code <= CHIP_LAST).then(|| code - CHIP_FIRST)
+}
+
+/// What a chip shows in the bar.
+pub fn chip_label(n: u32) -> String {
+    format!("[Image #{n}]")
+}
+
+/// The draft broken into what is sent: the caption (the text with the chips taken out) and the
+/// images in the order of their chips.
+pub struct DraftParts {
+    pub text: String,
+    pub images: Vec<ClipboardImage>,
+}
+
+/// Why an image could not be put in the draft.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageRefused {
+    /// The draft already holds `MAX_CHIPS` chips (or has used every number).
+    TooMany,
+    /// The draft is at its size cap.
+    Full,
+}
 
 /// The draft of the input bar: at least one line, no line ever holds a line break, `col` is a byte
 /// index on a grapheme boundary and `top` is the stored first visible visual row.
@@ -33,6 +70,11 @@ pub struct InputBuffer {
     /// The message this draft quotes, if any. It lives with the draft, so every switch that moves
     /// the text (another room, a thread, closing a pane) moves the quote with it.
     quote: Option<PendingQuote>,
+    /// The images of the chips in the text, by chip number. Held in memory only, and dropped with
+    /// the chip they belong to.
+    images: Vec<(u32, ClipboardImage)>,
+    /// The number the next chip gets; only goes up, so a deleted chip's number is not reused.
+    next_image: u32,
 }
 
 /// The message a draft is going to quote: where it is, who wrote it and what it said, so the
@@ -79,6 +121,12 @@ fn is_line_break(c: char) -> bool {
     matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
 }
 
+fn single_char(g: &str) -> Option<char> {
+    let mut chars = g.chars();
+    let first = chars.next()?;
+    chars.next().is_none().then_some(first)
+}
+
 fn display_width(s: &str) -> usize {
     UnicodeWidthStr::width(s)
 }
@@ -92,6 +140,8 @@ struct Unit {
     end: usize,
     width: usize,
     cells: Option<String>,
+    /// The number of the image chip this unit is, drawn as its label.
+    chip: Option<u32>,
     hidden: bool,
 }
 
@@ -142,6 +192,7 @@ fn units_of(
                 end,
                 width: EMOJI_WIDTH,
                 cells: Some(cells),
+                chip: None,
                 hidden: false,
             });
         } else {
@@ -152,12 +203,18 @@ fn units_of(
             let is_hidden = hidden
                 .get(next_hidden)
                 .is_some_and(|h| h.start <= i && end <= h.end);
+            let chip = single_char(g).and_then(chip_number);
             out.push(Unit {
                 start: i,
                 end,
-                width: if is_hidden { 0 } else { display_width(g) },
+                width: match chip {
+                    Some(n) => display_width(&chip_label(n)),
+                    None if is_hidden => 0,
+                    None => display_width(g),
+                },
                 cells: None,
-                hidden: is_hidden,
+                chip,
+                hidden: is_hidden && chip.is_none(),
             });
         }
     }
@@ -256,6 +313,8 @@ impl InputBuffer {
             col: 0,
             top: 0,
             quote: None,
+            images: Vec::new(),
+            next_image: 1,
         }
     }
 
@@ -282,6 +341,68 @@ impl InputBuffer {
     /// Take the pending quote off the draft, leaving the text.
     pub fn take_quote(&mut self) -> Option<PendingQuote> {
         self.quote.take()
+    }
+
+    /// The images of the draft, with their chip numbers, for the tests and the quit check.
+    pub fn images(&self) -> &[(u32, ClipboardImage)] {
+        &self.images
+    }
+
+    /// Put `image` in the draft as a chip at the cursor and return its number. The numbers start
+    /// at 1 and are not reused after a chip is deleted.
+    pub fn insert_image(&mut self, image: ClipboardImage) -> Result<u32, ImageRefused> {
+        self.prune_images();
+        let n = self.next_image;
+        let Some(c) = chip_char(n).filter(|_| self.images.len() < MAX_CHIPS) else {
+            return Err(ImageRefused::TooMany);
+        };
+        if self.byte_len() + c.len_utf8() > MAX_INPUT_BYTES {
+            return Err(ImageRefused::Full);
+        }
+        self.lines[self.row].insert(self.col, c);
+        self.col += c.len_utf8();
+        self.images.push((n, image));
+        self.next_image += 1;
+        Ok(n)
+    }
+
+    /// Drop the images whose chip is no longer in the text.
+    fn prune_images(&mut self) {
+        if self.images.is_empty() {
+            return;
+        }
+        let lines = &self.lines;
+        self.images.retain(|(n, _)| {
+            chip_char(*n).is_some_and(|c| lines.iter().any(|line| line.contains(c)))
+        });
+    }
+
+    /// The whole draft broken into the caption and the images, leaving an empty buffer. The chips
+    /// are taken out of the caption, and a caption that had chips is trimmed, since what was
+    /// around them was spacing.
+    pub fn take_parts(&mut self) -> DraftParts {
+        self.prune_images();
+        let text = self.text();
+        let mut images = Vec::new();
+        let mut caption = String::with_capacity(text.len());
+        for c in text.chars() {
+            match chip_number(c) {
+                Some(n) => {
+                    if let Some((_, image)) = self.images.iter().find(|(i, _)| *i == n) {
+                        images.push(image.clone());
+                    }
+                }
+                None => caption.push(c),
+            }
+        }
+        if !images.is_empty() {
+            caption = caption.trim().to_string();
+        }
+        *self = InputBuffer::new();
+        DraftParts {
+            text: caption,
+            images,
+        }
     }
 
     /// The draft with lines joined by LF.
@@ -702,9 +823,18 @@ impl InputBuffer {
                     if u.hidden {
                         continue;
                     }
-                    match &u.cells {
-                        Some(cells) => row.push_str(cells),
-                        None => row.push_str(&sanitize_line(&line[u.start..u.end])),
+                    match (&u.cells, u.chip) {
+                        (Some(cells), _) => row.push_str(cells),
+                        // The label between the markers of the group mention, so it is drawn in
+                        // that style and `markdown::strip` takes the markers out again.
+                        (None, Some(n)) => {
+                            row.push(crate::ui::mention::start_marker(
+                                crate::ui::mention::Kind::Group,
+                            ));
+                            row.push_str(&chip_label(n));
+                            row.push(crate::ui::mention::END);
+                        }
+                        (None, None) => row.push_str(&sanitize_line(&line[u.start..u.end])),
                     }
                 }
                 if i + 1 == spans.len() {
@@ -789,6 +919,7 @@ impl InputBuffer {
     /// Store the effective view top, so scrolling stays put between keys, and put the cursor on a
     /// unit edge (a custom emoji's image may have arrived under it).
     pub fn settle(&mut self, width: u16, height: u16, view: &EmojiView) {
+        self.prune_images();
         self.snap(view);
         self.top = self.view_top(width, height, view);
     }
@@ -1580,5 +1711,134 @@ mod tests {
         // Only the span the cursor is in shows its delimiters.
         let (clean, _) = shown(&at(text, 13), 80);
         assert_eq!(clean, "a b c ~d~ e f g h x".replace("~d~", "`d`"));
+    }
+
+    fn image(tag: u8) -> ClipboardImage {
+        ClipboardImage {
+            kind: crate::clipboard::ImageKind::Png,
+            bytes: std::sync::Arc::from(vec![tag; 4]),
+        }
+    }
+
+    #[test]
+    fn chips_are_numbered_from_one_and_sit_at_the_cursor() {
+        let mut b = buf("ab");
+        b.left(&nv());
+        assert_eq!(b.insert_image(image(1)), Ok(1));
+        assert_eq!(b.insert_image(image(2)), Ok(2));
+        let chips: Vec<u32> = b.text().chars().filter_map(chip_number).collect();
+        assert_eq!(chips, [1, 2]);
+        assert!(b.text().starts_with('a') && b.text().ends_with('b'));
+        assert_eq!(b.images().len(), 2);
+    }
+
+    #[test]
+    fn a_chip_is_drawn_as_its_label_and_is_that_wide() {
+        let mut b = buf("hi ");
+        b.insert_image(image(1)).unwrap();
+        let rows = b.drawn_rows(40, &nv(), None);
+        let clean = crate::ui::markdown::strip(&rows[0], &mut Default::default()).0;
+        assert_eq!(clean, "hi [Image #1]");
+        assert_eq!(b.cursor_visual(40, &nv()).0, 3 + 10);
+    }
+
+    #[test]
+    fn one_delete_takes_the_whole_chip_and_its_image() {
+        let mut b = buf("a");
+        b.insert_image(image(1)).unwrap();
+        b.backspace(&nv());
+        assert_eq!(b.text(), "a");
+        b.settle(40, 3, &nv());
+        assert!(b.images().is_empty());
+        let mut b = buf("a");
+        b.insert_image(image(1)).unwrap();
+        b.left(&nv());
+        b.delete_forward(&nv());
+        assert_eq!(b.text(), "a");
+        let mut b = buf("a ");
+        b.insert_image(image(1)).unwrap();
+        b.delete_word_back(&nv());
+        assert_eq!(b.text(), "a ");
+    }
+
+    #[test]
+    fn the_cursor_steps_over_a_chip_whole() {
+        let mut b = buf("a");
+        b.insert_image(image(1)).unwrap();
+        b.insert_str("b");
+        b.left(&nv());
+        b.left(&nv());
+        assert_eq!(b.col(), 1, "before the chip");
+        b.right(&nv());
+        assert_eq!(b.col(), 1 + 4, "after the chip");
+    }
+
+    #[test]
+    fn a_deleted_number_is_not_reused() {
+        let mut b = InputBuffer::new();
+        b.insert_image(image(1)).unwrap();
+        b.backspace(&nv());
+        assert_eq!(b.insert_image(image(2)), Ok(2));
+    }
+
+    #[test]
+    fn at_most_five_chips() {
+        let mut b = InputBuffer::new();
+        for i in 0..MAX_CHIPS {
+            assert!(b.insert_image(image(i as u8)).is_ok());
+        }
+        assert_eq!(b.insert_image(image(9)), Err(ImageRefused::TooMany));
+        b.backspace(&nv());
+        assert!(
+            b.insert_image(image(9)).is_ok(),
+            "a deleted chip makes room"
+        );
+    }
+
+    #[test]
+    fn typed_and_pasted_lookalikes_are_plain_text() {
+        let mut b = InputBuffer::new();
+        b.insert_str("[Image #1]");
+        b.insert_str("\u{f0001}");
+        b.insert_char('\u{f0002}');
+        assert_eq!(b.text(), "[Image #1]");
+        let parts = b.take_parts();
+        assert_eq!(parts.text, "[Image #1]");
+        assert!(parts.images.is_empty());
+    }
+
+    #[test]
+    fn take_parts_gives_the_caption_and_the_images_in_chip_order() {
+        let mut b = buf("look ");
+        b.insert_image(image(1)).unwrap();
+        b.insert_str(" and ");
+        b.insert_image(image(2)).unwrap();
+        let parts = b.take_parts();
+        assert_eq!(parts.text, "look  and");
+        assert_eq!(parts.images.len(), 2);
+        assert_eq!(&*parts.images[0].bytes, &[1u8; 4]);
+        assert_eq!(&*parts.images[1].bytes, &[2u8; 4]);
+        assert!(b.is_empty() && b.images().is_empty());
+        assert_eq!(b.insert_image(image(3)), Ok(1), "numbering restarts");
+    }
+
+    #[test]
+    fn text_without_chips_is_not_trimmed() {
+        let mut b = buf("  keep  ");
+        assert_eq!(b.take_parts().text, "  keep  ");
+    }
+
+    #[test]
+    fn a_draft_with_only_a_chip_is_not_blank() {
+        let mut b = InputBuffer::new();
+        b.insert_image(image(1)).unwrap();
+        assert!(!b.is_blank());
+    }
+
+    #[test]
+    fn debug_prints_no_image_bytes() {
+        let mut b = InputBuffer::new();
+        b.insert_image(image(7)).unwrap();
+        assert!(!format!("{b:?}").contains('7'));
     }
 }

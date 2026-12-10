@@ -6,10 +6,10 @@ use crate::action::Action;
 use crate::app::emoji::EmojiView;
 use crate::app::input_buf::InputBuffer;
 use crate::app::{
-    App, ConnState, Focus, LOCAL_AUTHOR, MAX_CMDLINE, Mode, attachments, channels, command, edit,
-    emoji, follow, help, history, image_view, jump, links, mention, open, presence, quote, react,
-    reactions, read, realtime, results, room_info, search, send, sidebar, switcher, thread,
-    thread_list, video,
+    App, ConnState, Focus, LOCAL_AUTHOR, MAX_CMDLINE, Mode, attachments, channels, clipboard,
+    command, edit, emoji, follow, help, history, image_view, jump, links, mention, open, presence,
+    quote, react, reactions, read, realtime, results, room_info, search, send, sidebar, switcher,
+    thread, thread_list, video,
 };
 use crate::input::key::normalize;
 use crate::input::matcher::{MAX_COUNT, Outcome};
@@ -478,6 +478,8 @@ fn reduce(app: &mut App, action: Action) {
         Action::RoomInfoLoaded { room, info } => room_info::on_loaded(app, &room, info),
         Action::QuoteMessage => quote::start(app),
         Action::CancelQuote => quote::cancel(app),
+        Action::PasteClipboard => clipboard::request(app),
+        Action::ClipboardRead(read) => clipboard::on_read(app, read),
         Action::ToggleReplyToChannel => thread::toggle_also_in_channel(app),
         Action::CloseThread => thread::close(app),
         Action::ReactMessage => react::open(app),

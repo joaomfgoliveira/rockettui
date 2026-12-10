@@ -26,6 +26,8 @@ use std::time::Duration;
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a whole request may take.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long an image upload may take as a whole: the body is up to `clipboard::MAX_IMAGE_BYTES`.
+pub const UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 /// Largest response body accepted.
 pub const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 /// Largest custom emoji image accepted. Real ones are a few kilobytes; the server's own limit for
@@ -236,6 +238,16 @@ struct SendMsg<'a> {
     /// A thread reply that is also shown in the channel.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     tshow: bool,
+}
+
+/// The body of `rooms.mediaConfirm`: the text of the message and, in a thread, its parent. No
+/// `Debug`: it holds text.
+#[derive(serde::Serialize)]
+struct ConfirmBody<'a> {
+    #[serde(skip_serializing_if = "str::is_empty")]
+    msg: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tmid: Option<&'a str>,
 }
 
 /// The thread a sent message replies to: its parent's id and whether it is also shown in the channel.
@@ -591,6 +603,19 @@ impl Client {
     }
 
     /// `<base>/api/v1/<method>`; a base with a sub-path keeps it.
+    /// The url of `method` with more path segments after it, each one percent-encoded, so an id
+    /// from the server can never add a segment of its own.
+    fn endpoint_path(&self, parts: &[&str]) -> Url {
+        let mut url = self.base.clone();
+        if let Ok(mut segments) = url.path_segments_mut() {
+            segments
+                .pop_if_empty()
+                .extend(["api", "v1"])
+                .extend(parts.iter().copied());
+        }
+        url
+    }
+
     fn endpoint(&self, method: &str) -> Url {
         let mut url = self.base.clone();
         if let Ok(mut segments) = url.path_segments_mut() {
@@ -929,6 +954,47 @@ impl Client {
         let request = self
             .http
             .post(self.endpoint("chat.sendMessage"))
+            .json(&body);
+        let resp: wire::MessageResp = read_json(request, ApiError::Rejected).await?;
+        Ok(map::message(room, resp.message))
+    }
+
+    /// Send `image` to `room` as a file upload, with `text` as the message that carries it (empty
+    /// for none), in two requests, the flow of Rocket.Chat 6.10 and later (`rooms.upload` was
+    /// deprecated in 6.10 and is gone from the newer servers): `POST rooms.media/{rid}` stores the
+    /// file as a multipart `file` and answers its id, then `POST rooms.mediaConfirm/{rid}/{fileId}`
+    /// makes the message, with `msg` and, in a thread, `tmid`. The answer is the message as stored,
+    /// mapped like history. The file name is fixed by the caller, never taken from the server.
+    /// Redirects stay disabled, so neither the image nor the credentials reach a redirect target.
+    ///
+    /// The server picks the id of this message, so there is no client id to reconcile with. An
+    /// error on the first request means nothing was sent; one on the second leaves an unconfirmed
+    /// file the server discards by itself.
+    pub async fn upload_image(
+        &self,
+        room: &RoomId,
+        text: &str,
+        thread: Option<ThreadTarget<'_>>,
+        image: &crate::clipboard::ClipboardImage,
+        file_name: &str,
+    ) -> Result<Message, ApiError> {
+        let part = reqwest::multipart::Part::bytes(image.bytes.to_vec())
+            .file_name(file_name.to_string())
+            .mime_str(image.kind.mime())
+            .map_err(|_| ApiError::Client)?;
+        let request = self
+            .http
+            .post(self.endpoint_path(&["rooms.media", &room.0]))
+            .multipart(reqwest::multipart::Form::new().part("file", part))
+            .timeout(UPLOAD_TIMEOUT);
+        let stored: wire::MediaResp = read_json(request, ApiError::Rejected).await?;
+        let body = ConfirmBody {
+            msg: text,
+            tmid: thread.map(|t| t.parent_id),
+        };
+        let request = self
+            .http
+            .post(self.endpoint_path(&["rooms.mediaConfirm", &room.0, &stored.file.id]))
             .json(&body);
         let resp: wire::MessageResp = read_json(request, ApiError::Rejected).await?;
         Ok(map::message(room, resp.message))
@@ -1617,6 +1683,162 @@ mod tests {
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].method.as_str(), "POST");
         assert_eq!(requests[0].url.path(), "/api/v1/chat.sendMessage");
+    }
+
+    fn png_image() -> crate::clipboard::ClipboardImage {
+        crate::clipboard::ClipboardImage {
+            kind: crate::clipboard::ImageKind::Png,
+            bytes: std::sync::Arc::from(&b"\x89PNG-SENTINEL-BYTES"[..]),
+        }
+    }
+
+    async fn mount_media(server: &MockServer, rid: &str) {
+        Mock::given(method("POST"))
+            .and(path(format!("/api/v1/rooms.media/{rid}")))
+            .and(header("X-User-Id", USER))
+            .and(header("X-Auth-Token", TOKEN))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_raw(
+                    serde_json::json!({"file": {"_id": "f-1", "url": "/ufs/x"}, "success": true})
+                        .to_string(),
+                    "application/json",
+                ),
+            )
+            .expect(1)
+            .mount(server)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn upload_image_stores_the_file_then_confirms_the_message() {
+        let server = MockServer::start().await;
+        mount_media(&server, "r-general").await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/rooms.mediaConfirm/r-general/f-1"))
+            .and(wiremock::matchers::body_json(
+                serde_json::json!({"msg": "look"}),
+            ))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_raw(send_answer("srv-id", "look"), "application/json"),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let room = RoomId("r-general".to_string());
+        let message = client_for(&server)
+            .upload_image(&room, "look", None, &png_image(), "image-1.png")
+            .await
+            .expect("upload works");
+        assert_eq!(message.id, "srv-id");
+        assert_eq!(message.room_id, room);
+
+        let requests = server.received_requests().await.expect("recorded");
+        assert_eq!(requests.len(), 2);
+        let first = &requests[0];
+        let content_type = first.headers.get("content-type").unwrap().to_str().unwrap();
+        assert!(
+            content_type.starts_with("multipart/form-data"),
+            "{content_type}"
+        );
+        let body = String::from_utf8_lossy(&first.body);
+        assert!(body.contains("name=\"file\""));
+        assert!(body.contains("filename=\"image-1.png\""));
+        assert!(body.contains("image/png"));
+        assert!(body.contains("PNG-SENTINEL-BYTES"));
+    }
+
+    #[tokio::test]
+    async fn upload_image_in_a_thread_names_the_parent_and_an_empty_text_is_left_out() {
+        let server = MockServer::start().await;
+        mount_media(&server, "r-general").await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/rooms.mediaConfirm/r-general/f-1"))
+            .and(wiremock::matchers::body_json(
+                serde_json::json!({"tmid": "parent-1"}),
+            ))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_raw(send_answer("srv-id", ""), "application/json"),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let thread = ThreadTarget {
+            parent_id: "parent-1",
+            also_in_channel: false,
+        };
+        client_for(&server)
+            .upload_image(
+                &RoomId("r-general".to_string()),
+                "",
+                Some(thread),
+                &png_image(),
+                "image-1.png",
+            )
+            .await
+            .expect("upload works");
+    }
+
+    #[tokio::test]
+    async fn upload_image_refused_by_the_server_is_rejected_and_never_confirms() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/rooms.media/r-general"))
+            .respond_with(ResponseTemplate::new(400))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let error = client_for(&server)
+            .upload_image(
+                &RoomId("r-general".to_string()),
+                "x",
+                None,
+                &png_image(),
+                "image-1.png",
+            )
+            .await
+            .expect_err("refused");
+        assert_eq!(error, ApiError::Rejected);
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_file_id_from_the_server_cannot_add_path_segments() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/rooms.media/r-general"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(
+                serde_json::json!({"file": {"_id": "../x/y"}}).to_string(),
+                "application/json",
+            ))
+            .mount(&server)
+            .await;
+        let _ = client_for(&server)
+            .upload_image(
+                &RoomId("r-general".to_string()),
+                "x",
+                None,
+                &png_image(),
+                "image-1.png",
+            )
+            .await;
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(
+            requests[1]
+                .url
+                .path()
+                .starts_with("/api/v1/rooms.mediaConfirm/r-general/"),
+            "{}",
+            requests[1].url.path()
+        );
+        assert_eq!(
+            requests[1].url.path().matches('/').count(),
+            5,
+            "{}",
+            requests[1].url.path()
+        );
     }
 
     #[tokio::test]

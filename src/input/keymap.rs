@@ -209,6 +209,11 @@ pub fn default_bindings() -> Vec<(Mode, &'static str, Action)> {
         (Mode::Insert, "<C-j>", Action::InsertNewline),
         (Mode::Insert, "<C-b>", Action::ToggleReplyToChannel),
         (Mode::Insert, "<C-q>", Action::CancelQuote),
+        // `<C-v>` (`paste_clipboard`) puts the image on the clipboard in the draft as a chip, or
+        // pastes its text when there is no image. `p` does the same in Normal mode, on the
+        // input bar.
+        (Mode::Insert, "<C-v>", Action::PasteClipboard),
+        (Mode::Normal, "p", Action::PasteClipboard),
         (Mode::Insert, "<BS>", Action::DeleteBack),
         (Mode::Insert, "<Del>", Action::DeleteForward),
         (Mode::Insert, "<C-BS>", Action::DeleteWordBack),

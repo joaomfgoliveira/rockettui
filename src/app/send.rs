@@ -87,9 +87,105 @@ pub fn submit(app: &mut App) {
             }
         },
     };
-    let body = app.input.take();
+    let parts = app.input.take_parts();
+    if parts.text.trim().is_empty() && parts.images.is_empty() {
+        return;
+    }
+    let author = app
+        .own_username
+        .clone()
+        .unwrap_or_else(|| LOCAL_AUTHOR.to_string());
+    // A text draft is one row; a draft with images is one row per image, in chip order, the first
+    // carrying the caption and the quote (`message-sending`).
+    let mut rows = Vec::new();
+    if parts.images.is_empty() {
+        rows.push(pending_row(
+            app, &room, &author, &tmid, tshow, parts.text, quote,
+        ));
+    } else {
+        let mut caption = Some(parts.text);
+        let mut quote = quote;
+        for (i, image) in parts.images.into_iter().enumerate() {
+            let caption = caption.take().unwrap_or_default();
+            let name = format!("image-{}.{}", i + 1, image.kind.extension());
+            let shown = if caption.is_empty() {
+                IMAGE_ROW.to_string()
+            } else {
+                format!("{caption} {IMAGE_ROW}")
+            };
+            let row = pending_row(app, &room, &author, &tmid, tshow, shown, quote.take());
+            app.uploads.insert(
+                row.id.clone(),
+                PendingUpload {
+                    image,
+                    name,
+                    caption,
+                },
+            );
+            rows.push(row);
+        }
+    }
+    if tmid.is_some() {
+        // The reply is a row of the pane only: the main flow gets it with the server's copy.
+        if let Some(pane) = app.thread.as_mut() {
+            pane.messages.extend(rows);
+            pane.view.cursor = pane.messages.len() - 1;
+        }
+        if let InputTarget::Thread {
+            also_in_channel, ..
+        } = &mut app.input_target
+        {
+            *also_in_channel = false;
+        }
+        pump(app, &room);
+        return;
+    }
+    // Measured before the rows are appended: an append shifts no existing index, so leaving
+    // `msg_views` alone keeps the pane exactly where it was (D-05).
+    let at_bottom = messages::is_at_bottom(app, &room);
+    app.messages.entry(room.clone()).or_default().extend(rows);
+    if app.settings.follow_on_send == FollowOnSend::Always || at_bottom {
+        messages::follow_newest(app, &room);
+    }
+    pump(app, &room);
+}
+
+/// What an upload row shows in place of the image.
+const IMAGE_ROW: &str = "[image]";
+
+/// An image waiting to be sent in a pending row: the bytes, the file name it goes out under and
+/// the text of the message that carries it (empty for all but the first image of a draft). The
+/// quote, if any, stays on the row. `Debug` prints sizes only.
+#[derive(Clone)]
+pub struct PendingUpload {
+    pub image: crate::clipboard::ClipboardImage,
+    pub name: String,
+    pub caption: String,
+}
+
+impl std::fmt::Debug for PendingUpload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "PendingUpload {{ {:?}, caption_len: {} }}",
+            self.image,
+            self.caption.len()
+        )
+    }
+}
+
+/// A new pending row of `room` with the next client id.
+fn pending_row(
+    app: &mut App,
+    room: &RoomId,
+    author: &str,
+    tmid: &Option<String>,
+    tshow: bool,
+    body: String,
+    quote: Option<Box<crate::data::Quote>>,
+) -> Message {
     app.local_seq += 1;
-    let message = Message {
+    Message {
         edited: false,
         plain_text: true,
         tmid: tmid.clone(),
@@ -104,38 +200,35 @@ pub fn submit(app: &mut App) {
         reactions: Vec::new(),
         id: format!("{}{}", app.id_prefix, app.local_seq),
         room_id: room.clone(),
-        author: app
-            .own_username
-            .clone()
-            .unwrap_or_else(|| LOCAL_AUTHOR.to_string()),
+        author: author.to_string(),
         ts: app.clock_secs,
         body,
         kind: MessageKind::Normal,
         send: SendState::Queued { reconcile: false },
-    };
-    if tmid.is_some() {
-        // The reply is a row of the pane only: the main flow gets it with the server's copy.
-        if let Some(pane) = app.thread.as_mut() {
-            pane.messages.push(message);
-            pane.view.cursor = pane.messages.len() - 1;
-        }
-        if let InputTarget::Thread {
-            also_in_channel, ..
-        } = &mut app.input_target
-        {
-            *also_in_channel = false;
-        }
-        pump(app, &room);
+    }
+}
+
+/// Drop the images of upload rows that are gone (discarded, or confirmed and replaced).
+pub fn forget_uploads(app: &mut App) {
+    if app.uploads.is_empty() {
         return;
     }
-    // Measured before the row is appended: an append shifts no existing index, so leaving
-    // `msg_views` alone keeps the pane exactly where it was (D-05).
-    let at_bottom = messages::is_at_bottom(app, &room);
-    app.messages.entry(room.clone()).or_default().push(message);
-    if app.settings.follow_on_send == FollowOnSend::Always || at_bottom {
-        messages::follow_newest(app, &room);
-    }
-    pump(app, &room);
+    let held: std::collections::HashSet<&str> = app
+        .messages
+        .values()
+        .flatten()
+        .chain(app.thread.iter().flat_map(|p| p.messages.iter()))
+        .chain(app.outbox.iter())
+        .filter(|m| m.send.is_unsent())
+        .map(|m| m.id.as_str())
+        .collect();
+    let keep: Vec<String> = app
+        .uploads
+        .keys()
+        .filter(|id| held.contains(id.as_str()))
+        .cloned()
+        .collect();
+    app.uploads.retain(|id, _| keep.contains(id));
 }
 
 /// Every message of `room` that can hold a send state: the main flow, the open thread pane and the
@@ -209,6 +302,7 @@ pub fn pump(app: &mut App, room: &RoomId) {
     else {
         return;
     };
+    let upload = app.uploads.get(&next_id).cloned();
     let Some(next) = find_mut(app, room, &next_id) else {
         return;
     };
@@ -216,6 +310,22 @@ pub fn pump(app: &mut App, room: &RoomId) {
         return;
     };
     next.send = SendState::Sending;
+    // An upload has no client id on the server and no reconcile step: a retry sends it again.
+    if let Some(upload) = upload {
+        let effect = Effect::UploadImage {
+            room: room.clone(),
+            id: next.id.clone(),
+            text: SendText::new(crate::app::quote::wire_text_of(
+                next.quote.as_deref(),
+                &upload.caption,
+            )),
+            tmid: next.tmid.clone(),
+            image: upload.image,
+            file_name: upload.name,
+        };
+        app.effects.push(effect);
+        return;
+    }
     let effect = Effect::SendMessage {
         room: room.clone(),
         id: next.id.clone(),
@@ -326,6 +436,7 @@ pub fn discard(app: &mut App) {
             room
         }
     };
+    forget_uploads(app);
     pump(app, &room);
 }
 
@@ -356,20 +467,29 @@ fn remove_at(app: &mut App, room: &RoomId, index: usize) {
 /// until the server's own update of the parent corrects it.
 pub fn on_sent(app: &mut App, room: RoomId, id: String, message: Message) {
     let reply = message.tmid.clone();
-    match find_mut(app, &room, &id) {
-        Some(slot) => {
-            *slot = Message {
-                send: SendState::Sent,
-                ..message.clone()
-            };
-        }
-        // The row is gone (discarded meanwhile): the server holds the message, so it goes through
-        // the one append path, which also keeps a repeated answer from adding it twice (D-13). A
-        // reply that is not shown in the channel is not a main-flow message: the open pane takes it
-        // when it is its thread, otherwise it is on the server.
-        None if reply.is_some() => thread::on_live_message(app, &message),
-        None => {
-            messages::merge_incoming(app, &room, message.clone());
+    // An upload is stored under an id the server picked, so its realtime copy can arrive before
+    // this answer and does not match the pending row: the copy is the message, and the row goes.
+    let copy_is_held = app.uploads.contains_key(&id)
+        && message.id != id
+        && room_messages(app, &room).any(|m| m.id == message.id);
+    if copy_is_held {
+        remove_row(app, &room, &id);
+    } else {
+        match find_mut(app, &room, &id) {
+            Some(slot) => {
+                *slot = Message {
+                    send: SendState::Sent,
+                    ..message.clone()
+                };
+            }
+            // The row is gone (discarded meanwhile): the server holds the message, so it goes through
+            // the one append path, which also keeps a repeated answer from adding it twice (D-13). A
+            // reply that is not shown in the channel is not a main-flow message: the open pane takes it
+            // when it is its thread, otherwise it is on the server.
+            None if reply.is_some() => thread::on_live_message(app, &message),
+            None => {
+                messages::merge_incoming(app, &room, message.clone());
+            }
         }
     }
     if let Some(parent) = reply {
@@ -381,7 +501,28 @@ pub fn on_sent(app: &mut App, room: RoomId, id: String, message: Message) {
     if app.awaiting_answer.get(&room) == Some(&id) {
         app.awaiting_answer.remove(&room);
     }
+    forget_uploads(app);
     pump(app, &room);
+}
+
+/// Remove the held row `id` of `room`, wherever it is kept.
+fn remove_row(app: &mut App, room: &RoomId, id: &str) {
+    if let Some(index) = app
+        .messages
+        .get(room)
+        .and_then(|held| held.iter().position(|m| m.id == id))
+    {
+        remove_at(app, room, index);
+    }
+    if let Some(pane) = app.thread.as_mut().filter(|p| &p.room == room)
+        && let Some(index) = pane.messages.iter().position(|m| m.id == id)
+    {
+        pane.messages.remove(index);
+        if pane.view.cursor > index {
+            pane.view.cursor -= 1;
+        }
+    }
+    app.outbox.retain(|m| !(&m.room_id == room && m.id == id));
 }
 
 /// The send of message `id` of `room` failed. A definite failure (the server refused it or the
@@ -1489,5 +1630,305 @@ mod tests {
         let mut app = quoting_app();
         press(&mut app, "gqagreed<CR>");
         assert_eq!(app.undelivered_count(), 1);
+    }
+
+    // ---- image uploads (clipboard-image-paste) ----
+
+    fn shot(tag: u8) -> crate::clipboard::ClipboardImage {
+        crate::clipboard::ClipboardImage {
+            kind: crate::clipboard::ImageKind::Png,
+            bytes: std::sync::Arc::from(vec![tag; 6]),
+        }
+    }
+
+    /// The upload effects recorded so far, as (message id, text, tmid, file name, first byte).
+    fn uploads(app: &App) -> Vec<(String, String, Option<String>, String, u8)> {
+        app.effects
+            .iter()
+            .filter_map(|e| match e {
+                Effect::UploadImage {
+                    id,
+                    text,
+                    tmid,
+                    image,
+                    file_name,
+                    ..
+                } => Some((
+                    id.clone(),
+                    text.as_str().to_string(),
+                    tmid.clone(),
+                    file_name.clone(),
+                    image.bytes[0],
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn draft_with_images(app: &mut App, text_before: &str, tags: &[u8]) {
+        press(app, "i");
+        app.input.insert_str(text_before);
+        for tag in tags {
+            app.input.insert_image(shot(*tag)).unwrap();
+        }
+    }
+
+    #[test]
+    fn text_and_an_image_are_one_pending_upload_with_the_text_as_caption() {
+        let mut app = open_general_app();
+        let before = app.messages[&general()].len();
+        draft_with_images(&mut app, "look ", &[3]);
+        press(&mut app, "<CR>");
+        assert_eq!(
+            uploads(&app),
+            vec![(
+                "local-1".to_string(),
+                "look".to_string(),
+                None,
+                "image-1.png".to_string(),
+                3
+            )]
+        );
+        assert!(sends(&app).is_empty(), "no plain send for an upload");
+        let held = &app.messages[&general()];
+        assert_eq!(held.len(), before + 1);
+        assert_eq!(held[before].send, SendState::Sending);
+        assert_eq!(held[before].body, "look [image]");
+        assert!(app.input.is_empty() && app.input.images().is_empty());
+        assert_eq!(app.uploads.len(), 1);
+        assert_eq!(app.mode, Mode::Insert);
+    }
+
+    #[test]
+    fn a_draft_of_only_an_image_is_sent() {
+        let mut app = open_general_app();
+        draft_with_images(&mut app, "", &[1]);
+        press(&mut app, "<CR>");
+        let sent = uploads(&app);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].1, "", "no caption");
+        assert_eq!(app.messages[&general()].last().unwrap().body, "[image]");
+    }
+
+    #[test]
+    fn several_images_are_several_rows_in_order_the_first_with_the_caption() {
+        let mut app = open_general_app();
+        draft_with_images(&mut app, "two ", &[1, 2]);
+        press(&mut app, "<CR>");
+        // One in flight: the second waits its turn.
+        assert_eq!(
+            uploads(&app),
+            vec![(
+                "local-1".to_string(),
+                "two".to_string(),
+                None,
+                "image-1.png".to_string(),
+                1
+            )]
+        );
+        assert_eq!(
+            states(&app, 2),
+            vec![SendState::Sending, SendState::Queued { reconcile: false }]
+        );
+        app.effects.clear();
+        answer_sent(&mut app, "local-1", 1_794_909_600);
+        assert_eq!(
+            uploads(&app),
+            vec![(
+                "local-2".to_string(),
+                String::new(),
+                None,
+                "image-2.png".to_string(),
+                2
+            )]
+        );
+    }
+
+    #[test]
+    fn an_upload_in_a_thread_replies_to_that_thread() {
+        let mut app = quoting_app();
+        app.messages.get_mut(&general()).unwrap()[0].tcount = 1;
+        press(&mut app, "gti");
+        app.input.insert_image(shot(5)).unwrap();
+        press(&mut app, "<CR>");
+        let sent = uploads(&app);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].2.as_deref(), Some("m-bob"));
+    }
+
+    #[test]
+    fn a_quote_goes_with_the_first_upload_only() {
+        let mut app = quoting_app();
+        press(&mut app, "gqa");
+        app.input.insert_image(shot(1)).unwrap();
+        app.input.insert_image(shot(2)).unwrap();
+        press(&mut app, "<CR>");
+        let sent = uploads(&app);
+        assert_eq!(
+            sent[0].1,
+            format!("[ ]({SITE}/channel/general?msg=m-bob) a")
+        );
+        let held = &app.messages[&general()];
+        assert!(held[held.len() - 2].quote.is_some());
+        assert!(held[held.len() - 1].quote.is_none());
+    }
+
+    #[test]
+    fn an_empty_draft_and_an_encrypted_room_send_nothing_and_keep_the_images() {
+        let mut app = open_general_app();
+        press(&mut app, "i<CR>");
+        assert!(app.effects.is_empty());
+
+        let secrets = RoomId("secrets".to_string());
+        let mut app = app_80x24();
+        app.open_room(secrets.clone());
+        let before = app.messages[&secrets].len();
+        draft_with_images(&mut app, "x", &[1]);
+        press(&mut app, "<CR>");
+        match &app.status_msg {
+            Some(StatusMsg::Error(text)) => assert_eq!(text, "encrypted, not supported"),
+            _ => panic!("expected the encrypted-room error"),
+        }
+        assert_eq!(app.input.images().len(), 1, "the draft keeps its image");
+        assert_eq!(app.messages[&secrets].len(), before);
+        assert!(app.effects.is_empty() && app.uploads.is_empty());
+    }
+
+    fn uploaded_app() -> App {
+        let mut app = open_general_app();
+        draft_with_images(&mut app, "look", &[1]);
+        press(&mut app, "<CR>");
+        app.effects.clear();
+        app
+    }
+
+    fn general_ids(app: &App) -> Vec<String> {
+        app.messages[&general()]
+            .iter()
+            .map(|m| m.id.clone())
+            .collect()
+    }
+
+    #[test]
+    fn the_answer_replaces_the_row_and_a_later_realtime_copy_adds_nothing() {
+        let mut app = uploaded_app();
+        let count = app.messages[&general()].len();
+        let copy = msg(&general(), "srv-1", "smoke", 1_794_909_600, "look");
+        update(
+            &mut app,
+            Action::MessageSent {
+                room: general(),
+                id: "local-1".to_string(),
+                message: copy.clone(),
+            },
+        );
+        assert_eq!(app.messages[&general()].len(), count);
+        assert_eq!(app.messages[&general()].last().unwrap().id, "srv-1");
+        assert_eq!(
+            app.messages[&general()].last().unwrap().send,
+            SendState::Sent
+        );
+        assert!(app.uploads.is_empty(), "the image is let go");
+        crate::app::messages::merge_incoming(&mut app, &general(), copy);
+        assert_eq!(app.messages[&general()].len(), count);
+    }
+
+    #[test]
+    fn the_realtime_copy_first_replaces_the_row_and_the_answer_adds_nothing() {
+        let mut app = uploaded_app();
+        let count = app.messages[&general()].len();
+        let copy = msg(&general(), "srv-1", "smoke", 1_794_909_600, "look");
+        crate::app::messages::merge_incoming(&mut app, &general(), copy.clone());
+        assert_eq!(app.messages[&general()].len(), count + 1, "row and copy");
+        update(
+            &mut app,
+            Action::MessageSent {
+                room: general(),
+                id: "local-1".to_string(),
+                message: copy,
+            },
+        );
+        let ids = general_ids(&app);
+        assert_eq!(ids.len(), count, "{ids:?}");
+        assert_eq!(ids.iter().filter(|i| *i == "srv-1").count(), 1);
+        assert!(!ids.contains(&"local-1".to_string()));
+        assert!(app.uploads.is_empty());
+    }
+
+    #[test]
+    fn a_failed_upload_is_retried_with_the_same_image() {
+        let mut app = uploaded_app();
+        answer_failed(&mut app, "local-1");
+        assert_eq!(states(&app, 1), vec![SendState::Failed]);
+        assert_eq!(app.uploads.len(), 1, "kept for the retry");
+        press(&mut app, "<Esc>");
+        app.focus = Focus::Messages;
+        crate::app::messages::follow_newest(&mut app, &general());
+        press(&mut app, "r");
+        let sent = uploads(&app);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!((sent[0].0.as_str(), sent[0].4), ("local-1", 1));
+    }
+
+    #[test]
+    fn an_unconfirmed_upload_is_sent_again_without_asking_the_server_first() {
+        let mut app = uploaded_app();
+        update(
+            &mut app,
+            Action::SendFailed {
+                room: general(),
+                id: "local-1".to_string(),
+                error: ApiError::Timeout,
+            },
+        );
+        assert_eq!(states(&app, 1), vec![SendState::Unconfirmed]);
+        press(&mut app, "<Esc>");
+        app.focus = Focus::Messages;
+        crate::app::messages::follow_newest(&mut app, &general());
+        press(&mut app, "r");
+        assert_eq!(uploads(&app).len(), 1);
+        assert!(sends(&app).is_empty());
+    }
+
+    #[test]
+    fn discarding_a_failed_upload_lets_its_image_go() {
+        let mut app = uploaded_app();
+        answer_failed(&mut app, "local-1");
+        press(&mut app, "<Esc>");
+        app.focus = Focus::Messages;
+        crate::app::messages::follow_newest(&mut app, &general());
+        press(&mut app, "dd");
+        assert!(app.uploads.is_empty());
+        assert!(!general_ids(&app).contains(&"local-1".to_string()));
+    }
+
+    #[test]
+    fn an_upload_is_in_the_quit_warning_like_any_unsent_message() {
+        let app = uploaded_app();
+        assert!(
+            app.messages[&general()]
+                .iter()
+                .any(|m| m.send.is_unsent() && app.uploads.contains_key(&m.id))
+        );
+    }
+
+    #[test]
+    fn debug_of_an_upload_prints_no_bytes_and_no_caption() {
+        let upload = PendingUpload {
+            image: shot(9),
+            name: "image-1.png".to_string(),
+            caption: "SENTINEL-CAPTION".to_string(),
+        };
+        let shown = format!("{upload:?}");
+        assert!(!shown.contains("SENTINEL") && !shown.contains("[9"));
+        let effect = Effect::UploadImage {
+            room: general(),
+            id: "local-1".to_string(),
+            text: SendText::new("SENTINEL-TEXT".to_string()),
+            tmid: None,
+            image: shot(9),
+            file_name: "image-1.png".to_string(),
+        };
+        assert!(!format!("{effect:?}").contains("SENTINEL"));
     }
 }

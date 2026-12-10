@@ -564,4 +564,56 @@ mod tests {
             "the thread draft has no quote: {shown}"
         );
     }
+
+    // ---- image chips in the draft (clipboard-image-paste) ----
+
+    fn chip_image() -> crate::clipboard::ClipboardImage {
+        crate::clipboard::ClipboardImage {
+            kind: crate::clipboard::ImageKind::Png,
+            bytes: std::sync::Arc::from(vec![1u8; 4]),
+        }
+    }
+
+    fn chip_app(size: (u16, u16)) -> App {
+        let mut app = App::with_fake_data(ratatui::layout::Size::new(size.0, size.1));
+        press(&mut app, "<C-w>jilook ");
+        app.input.insert_image(chip_image()).unwrap();
+        app.input.insert_str(" and ");
+        app.input.insert_image(chip_image()).unwrap();
+        app
+    }
+
+    #[test]
+    fn chips_are_drawn_as_labels_80x24() {
+        let app = chip_app((80, 24));
+        let rows = bar_rows(&app, (80, 24));
+        assert!(rows.contains("look [Image #1] and [Image #2]"), "{rows}");
+        insta::assert_snapshot!(rows);
+    }
+
+    #[test]
+    fn chips_at_the_smallest_size() {
+        let app = chip_app((40, 8));
+        insta::assert_snapshot!(bar_rows(&app, (40, 8)));
+    }
+
+    #[test]
+    fn a_chip_is_drawn_in_the_group_style_and_the_text_around_it_is_not() {
+        let app = chip_app((80, 24));
+        let want = app.theme.messages_mention_group.fg.unwrap();
+        let cells = draft_fgs(&app, 80);
+        let shown: String = cells.iter().map(|c| c.0.as_str()).collect();
+        let chip = shown.find("[Image #1]").expect("chip");
+        for (i, cell) in cells.iter().enumerate().skip(chip).take(10) {
+            assert_eq!(cell.1, want, "cell {i}");
+        }
+        assert_ne!(cells[0].1, want);
+    }
+
+    #[test]
+    fn a_chip_wider_than_the_bar_does_not_panic() {
+        let mut app = chip_app((12, 8));
+        app.input.insert_str(&"x".repeat(30));
+        let _ = render_to_string(&app, 12, 8);
+    }
 }

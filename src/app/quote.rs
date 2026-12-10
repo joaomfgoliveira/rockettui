@@ -102,9 +102,14 @@ pub fn link_for(app: &App, pending: &PendingQuote) -> Option<String> {
 /// The text that goes to the server for `message`: its own text, with the quote link and a space in
 /// front of it when it quotes. The draft and the row never hold the link.
 pub fn wire_text(message: &Message) -> String {
-    match &message.quote {
-        Some(q) => format!("[ ]({}) {}", q.link, message.body),
-        None => message.body.clone(),
+    wire_text_of(message.quote.as_deref(), &message.body)
+}
+
+/// `wire_text` for a `body` that is not the row's own: the caption of an upload.
+pub fn wire_text_of(quote: Option<&crate::data::Quote>, body: &str) -> String {
+    match quote {
+        Some(q) => format!("[ ]({}) {}", q.link, body),
+        None => body.to_string(),
     }
 }
 

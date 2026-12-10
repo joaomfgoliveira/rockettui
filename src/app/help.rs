@@ -164,6 +164,10 @@ pub const DESCRIPTIONS: &[(&str, &str)] = &[
         "show or hide the room's topic, announcement and description",
     ),
     (
+        "paste_clipboard",
+        "paste an image from the clipboard into the message, or its text",
+    ),
+    (
         "toggle_reply_to_channel",
         "also show the thread reply in the channel",
     ),
