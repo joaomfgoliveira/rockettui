@@ -7,19 +7,19 @@ expression: "render_to_string(&app, 80, 24)"
 ┃>  # general              ┃│+                  add or remove your reaction on │
 ┃   & dev-team             ┃│<C-c>              cancel, or leave the mode      │
 ┃     alice                ┃│<Esc>              cancel, or leave the mode      │
-┃  Folders                 ┃│gx                 choose a link of the message un│
-┃  ▾ Work (1)              ┃│dd                 delete your message under the c│
-┃    ~ design-review       ┃│e                  edit your message under the cur│
-┃    + platform            ┃│/                  find text in the open room     │
-┃  ▾ People (1)            ┃│<C-w>j             focus the input bar            │
-┃  Recent                  ┃│<C-w>l             focus the messages pane        │
-┃   # random               ┃│<C-w>h             focus the sidebar              │
-┃   & secrets [e2e]        ┃│za                 fold or unfold the folder      │
-┃   # quiet                ┃│gf                 follow or unfollow the thread o│
+┃  Folders                 ┃│ga                 choose a button of the app bloc│
+┃  ▾ Work (1)              ┃│gx                 choose a link of the message un│
+┃    ~ design-review       ┃│dd                 delete your message under the c│
+┃    + platform            ┃│e                  edit your message under the cur│
+┃  ▾ People (1)            ┃│/                  find text in the open room     │
+┃  Recent                  ┃│<C-w>j             focus the input bar            │
+┃   # random               ┃│<C-w>l             focus the messages pane        │
+┃   & secrets [e2e]        ┃│<C-w>h             focus the sidebar              │
+┃   # quiet                ┃│za                 fold or unfold the folder      │
+┃                          ┃│gf                 follow or unfollow the thread o│
 ┃                          ┃│<C-d>              half a page down               │
 ┃                          ┃│<C-u>              half a page up                 │
 ┃                          ┃│G                  jump to the bottom             │
-┃                          ┃│gg                 jump to the top                │
 ┃                          ┃└──────────────────────────────────────────────────┘
 ┃                          ┃┌ Input ───────────────────────────────────────────┐
 ┃                          ┃│press i to write                                  │

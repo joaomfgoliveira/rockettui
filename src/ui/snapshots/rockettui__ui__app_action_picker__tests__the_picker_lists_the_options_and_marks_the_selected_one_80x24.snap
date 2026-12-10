@@ -1,0 +1,27 @@
+---
+source: src/ui/app_action_picker.rs
+expression: shown
+---
+┌ Rooms ───────────────────┐┏ general ━━━━━━━━━━━━━━━━ Threads (gT) unread (0) ┓
+│  Unread ┌ Press ───────────────────────────────────────────────────┐         ┃
+│>  # gene│ Pizza                                                    │         ┃
+│   & dev-│ Sushi                                                    │─────────┃
+│     alic│ Salad                                                    │         ┃
+│  Folders└───────────────────────── j/k move  Enter send  Esc close ┘         ┃
+│  ▾ Work (1)              │┃                                                  ┃
+│    ~ design-review       │┃                                                  ┃
+│    + platform            │┃                                                  ┃
+│  ▾ People (1)            │┃                                                  ┃
+│  Recent                  │┃                                                  ┃
+│   # random               │┃                                                  ┃
+│   & secrets [e2e]        │┃                                                  ┃
+│   # quiet                │┃                                                  ┃
+│                          │┃                                                  ┃
+│                          │┃                                                  ┃
+│                          │┃                                                  ┃
+│                          │┃                                                  ┃
+│                          │┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+│                          │┌ Input ───────────────────────────────────────────┐
+│                          ││press i to write                                  │
+└──────────────────────────┘└──────────────────────────────────────────────────┘
+ NORMAL  general

@@ -131,6 +131,10 @@ pub const DESCRIPTIONS: &[(&str, &str)] = &[
         "choose a link of the message under the cursor and open it in your own program",
     ),
     (
+        "app_action",
+        "choose a button of the app blocks of the message under the cursor, such as a poll option, and press it",
+    ),
+    (
         "play_video",
         "load, play or stop the video of the message under the cursor",
     ),

@@ -94,6 +94,8 @@ pub enum Action {
     /// the message in a picker, and open the chosen one with the configured external program. A
     /// message with none gets a status notice.
     OpenLink,
+    /// Choose a button of the app blocks of the message under the cursor and press it.
+    AppAction,
     /// Normal mode, messages pane focused, cursor on a message with a video (`gv`): step that
     /// video's box (placeholder, poster, playing, back to the poster). Elsewhere a no-op.
     PlayVideo,
@@ -306,6 +308,9 @@ pub enum Action {
         id: String,
         error: crate::api::ApiError,
     },
+    /// The answer to `Effect::BlockAction`: the server took the press or it failed with a fixed
+    /// kind. The new state of the message arrives through the realtime update.
+    BlockActionDone(Result<(), crate::api::ApiError>),
     /// A reaction could not be sent; the error is a fixed kind with no payload text. A reaction
     /// that was sent produces no action: the server streams the reacted message back.
     ReactFailed {
@@ -532,6 +537,7 @@ impl std::fmt::Debug for Action {
             Action::ShowImage => write!(f, "ShowImage"),
             Action::OpenAttachment => write!(f, "OpenAttachment"),
             Action::OpenLink => write!(f, "OpenLink"),
+            Action::AppAction => write!(f, "AppAction"),
             Action::PlayVideo => write!(f, "PlayVideo"),
             Action::PlayVideoFullscreen => write!(f, "PlayVideoFullscreen"),
             Action::VideoPause => write!(f, "VideoPause"),
@@ -690,6 +696,7 @@ impl std::fmt::Debug for Action {
             Action::DeleteFailed { room, id, error } => {
                 write!(f, "DeleteFailed({room:?}, {id}, {error:?})")
             }
+            Action::BlockActionDone(result) => write!(f, "BlockActionDone({result:?})"),
             Action::ReactFailed { error } => write!(f, "ReactFailed({error:?})"),
             Action::MembersLoaded { room, members } => {
                 write!(f, "MembersLoaded({room:?}, <{}>)", members.len())

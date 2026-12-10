@@ -196,6 +196,10 @@ const OPEN_ACTION: (&str, &str) = ("open_attachment", "open its attachment in yo
 /// open-attachment action and before the jumps (`lines` places it). A test checks the name is a real
 /// action.
 const LINK_ACTION: (&str, &str) = ("open_link", "open a link in your program");
+const APP_ACTION: (&str, &str) = (
+    "app_action",
+    "press a button of this message, such as a poll option",
+);
 
 /// The thread list action: listed with the thread actions, on a message that has a thread and in
 /// the thread pane. It is about the room, not the message, but the popup has no room for it on
@@ -317,6 +321,9 @@ pub fn lines(app: &App) -> Context {
     }
     if is_message && crate::app::links::has_link_under_cursor(app) {
         message_actions.push(LINK_ACTION);
+    }
+    if is_message && crate::app::app_actions::has_pressable_under_cursor(app) {
+        message_actions.push(APP_ACTION);
     }
     // What the next press of `play_video` does, when the message has a video the client may fetch.
     if is_message && let Some(desc) = crate::app::video::next_step(app) {

@@ -3,6 +3,7 @@
 //! `App` holds no data of its own at construction: rooms, folders and messages arrive as
 //! `Action`s from a data source (the D-13 seam).
 
+pub mod app_actions;
 pub mod attachments;
 pub mod channels;
 pub mod clipboard;
@@ -263,6 +264,8 @@ pub struct App {
     pub channel_picker: Option<channels::ChannelPicker>,
     /// The picker of the links of one message (`open_link`), see `app::links`.
     pub link_picker: Option<links::LinkPicker>,
+    /// The picker of the buttons of one message's app blocks (`app_action`), see `app::app_actions`.
+    pub app_action_picker: Option<app_actions::AppActionPicker>,
     /// The server's custom emojis (`app::emoji`): requested when the rooms have loaded and kept for
     /// the session. Read by the reaction picker, message text and the reaction row.
     pub custom_emojis: emoji::CustomEmojis,
@@ -398,6 +401,7 @@ impl App {
             image_view: None,
             channel_picker: None,
             link_picker: None,
+            app_action_picker: None,
             custom_emojis: emoji::CustomEmojis::default(),
             site_url: quote::SiteUrl::default(),
             room_info_shown: false,

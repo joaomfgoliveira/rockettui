@@ -1462,7 +1462,7 @@ mod tests {
         let text = |t: &str, dim: bool, action: Option<&str>| Text {
             text: t.to_string(),
             dim,
-            action: action.map(str::to_string),
+            action: action.map(crate::data::BlockAction::label),
         };
         last.blocks = vec![
             text("Lunch?", false, Some("...")),

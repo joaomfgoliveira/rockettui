@@ -218,6 +218,39 @@ async fn read_capped(
     Ok(body)
 }
 
+/// The body of a UI Kit `blockAction` for a button of a message, as `MessageBlockActionUserInteraction`
+/// of `@rocket.chat/ui-kit` has it. Built from `Serialize` structs; no `Debug`: it holds ids and a
+/// value the server wrote.
+#[derive(serde::Serialize)]
+struct InteractionBody<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    #[serde(rename = "actionId")]
+    action_id: &'a str,
+    payload: InteractionPayload<'a>,
+    container: InteractionContainer<'a>,
+    mid: &'a str,
+    rid: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tmid: Option<&'a str>,
+    #[serde(rename = "triggerId")]
+    trigger_id: &'a str,
+}
+
+#[derive(serde::Serialize)]
+struct InteractionPayload<'a> {
+    #[serde(rename = "blockId")]
+    block_id: &'a str,
+    value: &'a serde_json::Value,
+}
+
+#[derive(serde::Serialize)]
+struct InteractionContainer<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    id: &'a str,
+}
+
 /// The body of `chat.sendMessage`: exactly the client `_id`, the room id and the text. Built from
 /// `Serialize` structs, never by hand, so the text is always escaped as JSON. It carries no
 /// server-owned field (`ts`, `u`, ...): Rocket.Chat 9.0.0 rejects them. No `Debug`: it holds text.
@@ -998,6 +1031,54 @@ impl Client {
             .json(&body);
         let resp: wire::MessageResp = read_json(request, ApiError::Rejected).await?;
         Ok(map::message(room, resp.message))
+    }
+
+    /// Press a button of an app's message: `POST /api/apps/ui.interaction/{appId}` with the UI Kit
+    /// `blockAction` body the web client sends (`message-app-actions`). The answer is not read: the
+    /// app rewrites the message and the realtime update carries the result. An `appId` that is not a
+    /// plain id is refused before anything is sent (`ApiError::Client`); the id is also
+    /// percent-encoded as one path segment. A refusal is `ApiError::Rejected`; no server text reaches
+    /// the error.
+    pub async fn block_action(
+        &self,
+        room: &RoomId,
+        mid: &str,
+        tmid: Option<&str>,
+        press: &crate::data::Press,
+        trigger_id: &str,
+    ) -> Result<(), ApiError> {
+        if !map::is_plain_id(&press.app_id) {
+            return Err(ApiError::Client);
+        }
+        let mut url = self.base.clone();
+        if let Ok(mut segments) = url.path_segments_mut() {
+            segments.pop_if_empty().extend([
+                "api",
+                "apps",
+                "ui.interaction",
+                press.app_id.as_str(),
+            ]);
+        }
+        let body = InteractionBody {
+            kind: "blockAction",
+            action_id: &press.action_id,
+            payload: InteractionPayload {
+                block_id: &press.block_id,
+                value: &press.value,
+            },
+            container: InteractionContainer {
+                kind: "message",
+                id: mid,
+            },
+            mid,
+            rid: &room.0,
+            tmid,
+            trigger_id,
+        };
+        let request = self.http.post(url).json(&body);
+        read_capped(request, ApiError::Rejected, MAX_BODY_BYTES)
+            .await
+            .map(|_| ())
     }
 
     /// Replace the text of message `id` of `room` with `POST chat.update` and return the stored

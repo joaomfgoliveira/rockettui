@@ -289,6 +289,25 @@ fn sentinel_sweep() {
         id: "m1".to_string(),
     };
     no_sentinel("Effect::DeleteMessage", &format!("{delete:?}"));
+    // Pressing a button of an app's blocks: the ids and the value of the element, the effect that
+    // carries them and its result. None of them is printed.
+    let press = Effect::BlockAction {
+        room: RoomId("r-general".to_string()),
+        mid: "m1".to_string(),
+        tmid: None,
+        press: crate::data::Press {
+            app_id: BODY.to_string(),
+            block_id: BODY.to_string(),
+            action_id: BODY.to_string(),
+            value: serde_json::json!(BODY),
+        },
+        trigger_id: "local-t1".to_string(),
+    };
+    no_sentinel("Effect::BlockAction", &format!("{press:?} {press:#?}"));
+    no_sentinel(
+        "Action::BlockActionDone",
+        &format!("{:?}", Action::BlockActionDone(Ok(()))),
+    );
     // Opening a link: the url, the effect that carries it and its result. A url is never printed.
     no_sentinel(
         "LinkUrl",
