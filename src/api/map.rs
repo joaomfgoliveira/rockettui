@@ -181,6 +181,22 @@ pub fn folders(subs: &[WireSub], rooms: &[Room], prefs: Option<&WirePrefs>) -> V
     out
 }
 
+/// `text` on one line (whitespace runs, line breaks included, become one space), or `None` when
+/// nothing but whitespace is left.
+fn one_line(text: &str) -> Option<String> {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!flat.is_empty()).then_some(flat)
+}
+
+/// The one-liner for a room setting (`topic`, `announcement`, `description`) set to `value`, or
+/// cleared when `value` is blank.
+fn setting_change(setting: &str, value: &str) -> String {
+    match one_line(value) {
+        Some(value) => format!("* changed the {setting} to: {value}"),
+        None => format!("* cleared the {setting}"),
+    }
+}
+
 /// The text shown for an end-to-end encrypted message found in a room's history (D-12, D-15).
 /// The ciphertext is never copied into a body.
 pub(crate) const ENCRYPTED_TEXT: &str = "[encrypted message]";
@@ -211,8 +227,18 @@ fn kind_and_body(msg: &WireMsg) -> (MessageKind, String) {
             "ul" => "* left the room".to_string(),
             "au" => format!("* added {target}").trim_end().to_string(),
             "ru" => format!("* removed {target}").trim_end().to_string(),
-            "r" => "* renamed the room".to_string(),
-            "room_changed_topic" => "* changed the topic".to_string(),
+            "r" => match one_line(&msg.msg) {
+                Some(name) => format!("* renamed the room to {name}"),
+                None => "* renamed the room".to_string(),
+            },
+            "room_changed_topic" => setting_change("topic", &msg.msg),
+            "room_changed_announcement" => setting_change("announcement", &msg.msg),
+            "room_changed_description" => setting_change("description", &msg.msg),
+            "room_changed_privacy" => match one_line(&msg.msg) {
+                Some(privacy) => format!("* changed the room to {privacy}"),
+                None => "* changed the room privacy".to_string(),
+            },
+            "room_changed_avatar" => "* changed the room avatar".to_string(),
             _ => "* system message".to_string(),
         };
         return (MessageKind::System, text);
@@ -1214,7 +1240,10 @@ mod tests {
             |author: &str, body: &str| (MessageKind::Normal, author.to_string(), body.to_string());
         assert_eq!(shape("k-joined"), sys("carol", "* joined the room"));
         assert_eq!(shape("k-added"), sys("alice", "* added bob"));
-        assert_eq!(shape("k-topic"), sys("alice", "* changed the topic"));
+        assert_eq!(
+            shape("k-topic"),
+            sys("alice", "* changed the topic to: a brand new topic")
+        );
         assert_eq!(shape("k-unknown"), sys("alice", "* system message"));
         assert_eq!(
             shape("k-attach"),
@@ -1245,9 +1274,32 @@ mod tests {
         };
         assert_eq!(sys("ul", "dave"), "* left the room");
         assert_eq!(sys("ru", "erin"), "* removed erin");
-        assert_eq!(sys("r", "new-name"), "* renamed the room");
+        assert_eq!(sys("r", "new-name"), "* renamed the room to new-name");
+        assert_eq!(sys("r", ""), "* renamed the room");
         assert_eq!(sys("au", "erin"), "* added erin");
-        assert_eq!(sys("room_changed_topic", "x"), "* changed the topic");
+        assert_eq!(sys("room_changed_topic", "x"), "* changed the topic to: x");
+        assert_eq!(sys("room_changed_topic", ""), "* cleared the topic");
+        assert_eq!(
+            sys("room_changed_announcement", "ship it"),
+            "* changed the announcement to: ship it"
+        );
+        assert_eq!(
+            sys("room_changed_announcement", " "),
+            "* cleared the announcement"
+        );
+        assert_eq!(
+            sys("room_changed_description", "line one\\n\\nline  two"),
+            "* changed the description to: line one line two"
+        );
+        assert_eq!(
+            sys("room_changed_privacy", "Private"),
+            "* changed the room to Private"
+        );
+        assert_eq!(
+            sys("room_changed_privacy", ""),
+            "* changed the room privacy"
+        );
+        assert_eq!(sys("room_changed_avatar", ""), "* changed the room avatar");
         assert_eq!(sys("something-new", "x"), "* system message");
     }
 
