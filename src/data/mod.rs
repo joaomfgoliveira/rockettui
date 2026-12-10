@@ -394,10 +394,56 @@ pub enum AppBlock {
         text: String,
         /// A context line, drawn dim.
         dim: bool,
-        /// The label of the button or menu of a section; shown, never usable.
-        action: Option<String>,
+        /// The button or menu of a section: its label is drawn, and a button that carries every
+        /// id it needs can be pressed (`message-app-actions`).
+        action: Option<BlockAction>,
     },
     Rule,
+}
+
+/// The button or menu of a section: the label drawn beside the text and, for a button the client
+/// may press, what the server needs to hear about the press.
+#[derive(Clone, PartialEq)]
+pub struct BlockAction {
+    pub label: String,
+    /// `None` for a menu, and for a button that lacks an id, has a confirmation dialog or names an
+    /// app that is not a plain id.
+    pub press: Option<Press>,
+}
+
+impl BlockAction {
+    /// A label that cannot be pressed.
+    pub fn label(label: &str) -> Self {
+        BlockAction {
+            label: label.to_string(),
+            press: None,
+        }
+    }
+}
+
+/// What one press of a button sends as a UI Kit `blockAction`: the ids the server put on the
+/// element and its value. Every field is untrusted text: never drawn, logged or formatted.
+#[derive(Clone, PartialEq)]
+pub struct Press {
+    pub app_id: String,
+    pub block_id: String,
+    pub action_id: String,
+    pub value: serde_json::Value,
+}
+
+/// Redacting `Debug`: nothing of the label or the ids is printed.
+impl std::fmt::Debug for BlockAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BlockAction")
+            .field("press", &self.press.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for Press {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Press").finish_non_exhaustive()
+    }
 }
 
 /// Redacting `Debug`: nothing of the text is printed.
@@ -652,12 +698,28 @@ mod tests {
         message.blocks = vec![AppBlock::Text {
             text: "SENTINEL-TEXT".to_string(),
             dim: false,
-            action: Some("SENTINEL-LABEL".to_string()),
+            action: Some(BlockAction {
+                label: "SENTINEL-LABEL".to_string(),
+                press: Some(Press {
+                    app_id: "SENTINEL-APP".to_string(),
+                    block_id: "SENTINEL-BLOCK".to_string(),
+                    action_id: "SENTINEL-ACTION".to_string(),
+                    value: serde_json::json!("SENTINEL-VALUE"),
+                }),
+            }),
         }];
         for shown in [
             format!("{message:?}"),
             format!("{message:#?}"),
             format!("{:?}", message.blocks[0]),
+            format!("{:?}", message.blocks[0]),
+            format!(
+                "{:#?}",
+                match &message.blocks[0] {
+                    AppBlock::Text { action, .. } => action.clone(),
+                    AppBlock::Rule => None,
+                }
+            ),
         ] {
             assert!(!shown.contains("SENTINEL"), "{shown}");
         }

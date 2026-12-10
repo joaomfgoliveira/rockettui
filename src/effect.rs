@@ -300,6 +300,18 @@ pub enum Effect {
         image: crate::clipboard::ClipboardImage,
         file_name: String,
     },
+    /// Press a button of an app's message (`message-app-actions`): `POST /api/apps/ui.interaction/
+    /// {appId}` (see `Client::block_action`). Answers `Action::BlockActionDone`. `Debug` prints
+    /// nothing of the ids or the value (`Press` redacts them).
+    BlockAction {
+        room: RoomId,
+        /// The message the button is on.
+        mid: String,
+        /// The parent of the thread the message is in.
+        tmid: Option<String>,
+        press: crate::data::Press,
+        trigger_id: String,
+    },
     /// Replace the text of message `id` of `room` with `POST chat.update`. Not a send: it uses no
     /// queue and no `SendState`. Answers `Action::EditDone` or `Action::EditFailed`, addressed by
     /// `room` and `id`.
@@ -503,6 +515,7 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
                 }
                 Effect::EditMessage { room, id, .. } => Action::EditFailed { room, id, error },
                 Effect::DeleteMessage { room, id } => Action::DeleteFailed { room, id, error },
+                Effect::BlockAction { .. } => Action::BlockActionDone(Err(error)),
                 Effect::React { .. } => Action::ReactFailed { error },
                 Effect::FollowThread { follow, .. } => Action::FollowFailed { follow, error },
                 Effect::LoadCustomEmojis => Action::CustomEmojisFailed,
@@ -746,6 +759,17 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
                 Err(error) => vec![Action::EditFailed { room, id, error }],
             }
         }
+        Effect::BlockAction {
+            room,
+            mid,
+            tmid,
+            press,
+            trigger_id,
+        } => vec![Action::BlockActionDone(
+            client
+                .block_action(&room, &mid, tmid.as_deref(), &press, &trigger_id)
+                .await,
+        )],
         Effect::DeleteMessage { room, id } => match client.delete_message(&room, &id).await {
             Ok(()) => vec![Action::DeleteDone { room, id }],
             Err(error) => vec![Action::DeleteFailed { room, id, error }],
@@ -1850,6 +1874,107 @@ mod tests {
         Effect::DeleteMessage {
             room: general(),
             id: "m1".to_string(),
+        }
+    }
+
+    fn press_effect(app_id: &str, tmid: Option<&str>) -> Effect {
+        Effect::BlockAction {
+            room: general(),
+            mid: "m-poll".to_string(),
+            tmid: tmid.map(str::to_string),
+            press: crate::data::Press {
+                app_id: app_id.to_string(),
+                block_id: "b-1".to_string(),
+                action_id: "vote".to_string(),
+                value: serde_json::json!("2"),
+            },
+            trigger_id: "local-t1".to_string(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_press_posts_the_block_action_the_web_client_sends() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/apps/ui.interaction/poll-app"))
+            .and(wiremock::matchers::body_json(serde_json::json!({
+                "type": "blockAction",
+                "actionId": "vote",
+                "payload": {"blockId": "b-1", "value": "2"},
+                "container": {"type": "message", "id": "m-poll"},
+                "mid": "m-poll",
+                "rid": "general",
+                "triggerId": "local-t1",
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_raw("{}", "application/json"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let actions = run(Ok(client_for(&server)), press_effect("poll-app", None)).await;
+        assert_eq!(actions, [Action::BlockActionDone(Ok(()))]);
+    }
+
+    #[tokio::test]
+    async fn a_press_in_a_thread_carries_the_thread_id_and_an_empty_answer_is_fine() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/apps/ui.interaction/poll-app"))
+            .and(wiremock::matchers::body_partial_json(
+                serde_json::json!({"tmid": "parent-1"}),
+            ))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let actions = run(
+            Ok(client_for(&server)),
+            press_effect("poll-app", Some("parent-1")),
+        )
+        .await;
+        assert_eq!(actions, [Action::BlockActionDone(Ok(()))]);
+    }
+
+    #[tokio::test]
+    async fn a_failed_press_is_a_fixed_error_and_carries_no_server_text() {
+        for (status, expected) in [
+            (400, ApiError::Rejected),
+            (401, ApiError::Unauthorized),
+            (404, ApiError::NotFound),
+            (500, ApiError::Server(500)),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .respond_with(
+                    ResponseTemplate::new(status)
+                        .set_body_raw(format!("{{\"error\":\"{SENTINEL}\"}}"), "application/json"),
+                )
+                .mount(&server)
+                .await;
+            let actions = run(Ok(client_for(&server)), press_effect("poll-app", None)).await;
+            assert_eq!(actions, [Action::BlockActionDone(Err(expected))]);
+            assert!(!format!("{actions:?}").contains(SENTINEL));
+        }
+        assert_eq!(
+            run(Err(ApiError::Client), press_effect("poll-app", None)).await,
+            [Action::BlockActionDone(Err(ApiError::Client))]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_app_id_that_could_change_the_path_sends_nothing() {
+        let server = MockServer::start().await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&server)
+            .await;
+        for bad in ["../v1/chat.delete", "a/b", "a?b", "", "a b"] {
+            let actions = run(Ok(client_for(&server)), press_effect(bad, None)).await;
+            assert_eq!(
+                actions,
+                [Action::BlockActionDone(Err(ApiError::Client))],
+                "{bad:?}"
+            );
         }
     }
 

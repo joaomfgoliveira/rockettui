@@ -157,6 +157,9 @@ pub fn default_bindings() -> Vec<(Mode, &'static str, Action)> {
         // `gx` (`open_link`) lists the links of the message under the cursor, with where each goes,
         // and opens the chosen one with the user's own program. Another continuation of `g`.
         (Mode::Normal, "gx", Action::OpenLink),
+        // `ga` (`app_action`) lists the buttons of the app blocks of the message under the cursor
+        // (the options of a poll) and presses the chosen one.
+        (Mode::Normal, "ga", Action::AppAction),
         // `gv` (`play_video`) steps the video box of the message under the cursor: load the poster,
         // play, stop. While one plays, the keys of the `[video]` table apply instead.
         (Mode::Normal, "gv", Action::PlayVideo),

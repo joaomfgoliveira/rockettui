@@ -6,10 +6,10 @@ use crate::action::Action;
 use crate::app::emoji::EmojiView;
 use crate::app::input_buf::InputBuffer;
 use crate::app::{
-    App, ConnState, Focus, LOCAL_AUTHOR, MAX_CMDLINE, Mode, attachments, channels, clipboard,
-    command, edit, emoji, follow, help, history, image_view, jump, links, mention, open, presence,
-    quote, react, reactions, read, realtime, results, room_info, search, send, sidebar, switcher,
-    thread, thread_list, video,
+    App, ConnState, Focus, LOCAL_AUTHOR, MAX_CMDLINE, Mode, app_actions, attachments, channels,
+    clipboard, command, edit, emoji, follow, help, history, image_view, jump, links, mention, open,
+    presence, quote, react, reactions, read, realtime, results, room_info, search, send, sidebar,
+    switcher, thread, thread_list, video,
 };
 use crate::input::key::normalize;
 use crate::input::matcher::{MAX_COUNT, Outcome};
@@ -24,6 +24,7 @@ pub fn update(app: &mut App, action: Action) {
     reactions::close_if_stale(app);
     channels::close_if_stale(app);
     links::close_if_stale(app);
+    app_actions::close_if_stale(app);
     image_view::close_if_stale(app);
     react::close_if_stale(app);
     mention::close_if_stale(app);
@@ -74,6 +75,11 @@ fn reduce(app: &mut App, action: Action) {
             // So does an open link picker (see `app::links`).
             if app.link_picker.is_some() {
                 links::key(app, chord);
+                return;
+            }
+            // So does an open button picker (see `app::app_actions`).
+            if app.app_action_picker.is_some() {
+                app_actions::key(app, chord);
                 return;
             }
             // An open image view takes every key (see `app::image_view`).
@@ -135,6 +141,7 @@ fn reduce(app: &mut App, action: Action) {
                 || app.switcher.is_some()
                 || app.channel_picker.is_some()
                 || app.link_picker.is_some()
+                || app.app_action_picker.is_some()
                 || app.image_view.is_some()
                 || app.thread_list.as_ref().is_some_and(|l| l.searching)
             {
@@ -282,6 +289,7 @@ fn reduce(app: &mut App, action: Action) {
         }
         Action::AttachmentOpened(result) => open::on_opened(app, result),
         Action::LinkOpened(result) => links::on_opened(app, result),
+        Action::BlockActionDone(result) => app_actions::on_done(app, result),
         Action::VideoPosterReady { video, decoded } => {
             video::on_poster_ready(app, video, decoded);
         }
@@ -451,6 +459,7 @@ fn reduce(app: &mut App, action: Action) {
         Action::ShowImage => image_view::open(app),
         Action::OpenAttachment => open::open(app),
         Action::OpenLink => links::open(app),
+        Action::AppAction => app_actions::open(app),
         Action::PlayVideo => video::play(app),
         Action::PlayVideoFullscreen => video::play_fullscreen(app),
         Action::VideoPause

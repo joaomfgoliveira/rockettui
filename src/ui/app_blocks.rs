@@ -56,7 +56,7 @@ pub fn rows(msg: &Message, width: usize, ctx: &RowCtx) -> Vec<Vec<Span<'static>>
                 let style = if *is_dim { dim } else { Style::default() };
                 text_rows(
                     &clean,
-                    action.as_deref(),
+                    action.as_ref().map(|a| a.label.as_str()),
                     width,
                     style,
                     dim,
@@ -188,7 +188,7 @@ mod tests {
         AppBlock::Text {
             text: t.to_string(),
             dim,
-            action: action.map(str::to_string),
+            action: action.map(crate::data::BlockAction::label),
         }
     }
 

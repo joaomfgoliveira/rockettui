@@ -1,5 +1,6 @@
 //! The view: a pure function of `&App` onto a ratatui `Frame`. It never mutates `App`.
 
+pub mod app_action_picker;
 pub mod app_blocks;
 pub mod attachment;
 pub mod blocks;
@@ -85,6 +86,7 @@ pub fn view(frame: &mut Frame, app: &App) {
     switcher::render(frame, &areas, app);
     channels::render(frame, &areas, app);
     link_picker::render(frame, &areas, app);
+    app_action_picker::render(frame, &areas, app);
     image_view::render(frame, app);
     image_view::render_player(frame, app);
     status::render_status(frame, areas.status, app);

@@ -6,9 +6,9 @@
 use crate::api::wire::{ApiDate, WireMsg, WirePrefs, WireRoom, WireSub};
 use crate::api::{HistoryPage, SearchHits, THREAD_ROW_TEXT_CHARS, ThreadRow};
 use crate::data::{
-    AppBlock, Attachment, AttachmentKind, CustomEmoji, Folder, FolderId, LinkPreview, Message,
-    MessageKind, NotifyLevel, NotifyPrefs, Quote, Reaction, Refs, Room, RoomId, RoomInfo, RoomKind,
-    SendState, ThreadUnread, Unread,
+    AppBlock, Attachment, AttachmentKind, BlockAction, CustomEmoji, Folder, FolderId, LinkPreview,
+    Message, MessageKind, NotifyLevel, NotifyPrefs, Press, Quote, Reaction, Refs, Room, RoomId,
+    RoomInfo, RoomKind, SendState, ThreadUnread, Unread,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -346,12 +346,53 @@ fn block_text(object: Option<&serde_json::Value>) -> Option<String> {
     (!s.is_empty()).then(|| s.chars().take(MAX_BLOCK_TEXT).collect())
 }
 
-/// The label of a button, or a fixed mark for an overflow menu; `None` for any other accessory.
-fn block_action(accessory: Option<&serde_json::Value>) -> Option<String> {
+/// True for an id made only of letters, digits, `-` and `_`: what an app id must be to be put in a
+/// request path.
+pub fn is_plain_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// The text field `key` of `a`, else of `b`, when it is a non-empty string.
+fn first_id(key: &str, a: &serde_json::Value, b: &serde_json::Value) -> Option<String> {
+    [a, b]
+        .into_iter()
+        .find_map(|v| v.get(key)?.as_str().filter(|s| !s.is_empty()))
+        .map(str::to_string)
+}
+
+/// A button as a label and, when it can be pressed, its ids: `appId` and `blockId` from the element
+/// else from its `block`, `actionId` from the element, `value` as the element has it. A button with
+/// a `confirm` dialog, a missing id or an `appId` that is not a plain id has a label only. An
+/// overflow menu gives a fixed mark and no press. Any other accessory gives nothing.
+fn block_action(
+    accessory: Option<&serde_json::Value>,
+    block: &serde_json::Value,
+) -> Option<BlockAction> {
     let accessory = accessory?;
     match accessory.get("type")?.as_str()? {
-        "button" => block_text(accessory.get("text")),
-        "overflow" => Some("...".to_string()),
+        "button" => {
+            let label = block_text(accessory.get("text"))?;
+            let press = (accessory.get("confirm").is_none())
+                .then(|| {
+                    let app_id = first_id("appId", accessory, block).filter(|a| is_plain_id(a))?;
+                    Some(Press {
+                        app_id,
+                        block_id: first_id("blockId", accessory, block)?,
+                        action_id: first_id("actionId", accessory, block)?,
+                        value: accessory
+                            .get("value")
+                            .cloned()
+                            .unwrap_or(serde_json::Value::Null),
+                    })
+                })
+                .flatten();
+            Some(BlockAction { label, press })
+        }
+        "overflow" => Some(BlockAction::label("...")),
         _ => None,
     }
 }
@@ -368,7 +409,7 @@ fn app_blocks(blocks: Option<&serde_json::Value>) -> Vec<AppBlock> {
     for entry in entries {
         match entry.get("type").and_then(|t| t.as_str()) {
             Some("section") => {
-                let mut action = block_action(entry.get("accessory"));
+                let mut action = block_action(entry.get("accessory"), entry);
                 if let Some(text) = block_text(entry.get("text")) {
                     out.push(AppBlock::Text {
                         text,
@@ -2394,7 +2435,9 @@ mod tests {
         let shown: Vec<(String, bool, Option<String>)> = blocks
             .iter()
             .map(|b| match b {
-                AppBlock::Text { text, dim, action } => (text.clone(), *dim, action.clone()),
+                AppBlock::Text { text, dim, action } => {
+                    (text.clone(), *dim, action.as_ref().map(|a| a.label.clone()))
+                }
                 AppBlock::Rule => ("--".to_string(), false, None),
             })
             .collect();
@@ -2437,5 +2480,94 @@ mod tests {
             AppBlock::Text { text, .. } => assert_eq!(text.chars().count(), MAX_BLOCK_TEXT),
             AppBlock::Rule => panic!("a text"),
         }
+    }
+
+    fn press_of(section: serde_json::Value) -> Option<Press> {
+        match blocks_of(serde_json::json!([section])).into_iter().next()? {
+            AppBlock::Text { action, .. } => action?.press,
+            AppBlock::Rule => None,
+        }
+    }
+
+    fn vote_section(button: serde_json::Value, block: serde_json::Value) -> serde_json::Value {
+        let mut section = serde_json::json!({
+            "type": "section", "text": plain("Pizza"), "accessory": button,
+        });
+        section
+            .as_object_mut()
+            .unwrap()
+            .extend(block.as_object().unwrap().clone());
+        section
+    }
+
+    fn vote_button() -> serde_json::Value {
+        serde_json::json!({
+            "type": "button", "text": plain("Vote"), "actionId": "vote", "value": "2",
+            "appId": "poll-app", "blockId": "b-1",
+        })
+    }
+
+    #[test]
+    fn a_button_with_every_id_can_be_pressed() {
+        let press = press_of(vote_section(vote_button(), serde_json::json!({}))).unwrap();
+        assert_eq!(press.app_id, "poll-app");
+        assert_eq!(press.block_id, "b-1");
+        assert_eq!(press.action_id, "vote");
+        assert_eq!(press.value, serde_json::json!("2"));
+    }
+
+    #[test]
+    fn the_app_and_block_ids_may_sit_on_the_block() {
+        let mut button = vote_button();
+        let map = button.as_object_mut().unwrap();
+        map.remove("appId");
+        map.remove("blockId");
+        let section = vote_section(
+            button,
+            serde_json::json!({"appId": "poll-app", "blockId": "b-9"}),
+        );
+        let press = press_of(section).unwrap();
+        assert_eq!(
+            (press.app_id.as_str(), press.block_id.as_str()),
+            ("poll-app", "b-9")
+        );
+    }
+
+    #[test]
+    fn a_button_that_lacks_an_id_or_asks_for_confirmation_only_has_a_label() {
+        for key in ["appId", "blockId", "actionId"] {
+            let mut button = vote_button();
+            button.as_object_mut().unwrap().remove(key);
+            let section = vote_section(button, serde_json::json!({}));
+            assert!(press_of(section.clone()).is_none(), "{key}");
+            assert_eq!(blocks_of(serde_json::json!([section])).len(), 1, "{key}");
+        }
+        let mut button = vote_button();
+        button["confirm"] = serde_json::json!({"title": plain("Sure?")});
+        assert!(press_of(vote_section(button, serde_json::json!({}))).is_none());
+    }
+
+    #[test]
+    fn an_app_id_that_could_change_the_path_is_not_pressable() {
+        for bad in ["../x", "a/b", "a b", "a?b", "", "a%2fb", "x\u{1b}"] {
+            let mut button = vote_button();
+            button["appId"] = serde_json::json!(bad);
+            assert!(
+                press_of(vote_section(button, serde_json::json!({}))).is_none(),
+                "{bad:?}"
+            );
+        }
+        assert!(is_plain_id("poll-app_2"));
+        assert!(!is_plain_id(&"a".repeat(129)));
+    }
+
+    #[test]
+    fn a_menu_is_never_pressable_and_a_value_keeps_its_json_type() {
+        let menu = serde_json::json!({"type": "overflow", "actionId": "finish", "appId": "poll-app", "options": []});
+        assert!(press_of(vote_section(menu, serde_json::json!({"blockId": "b"}))).is_none());
+        let mut button = vote_button();
+        button["value"] = serde_json::json!(3);
+        let press = press_of(vote_section(button, serde_json::json!({}))).unwrap();
+        assert_eq!(press.value, serde_json::json!(3));
     }
 }

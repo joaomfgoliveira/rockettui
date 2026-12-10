@@ -167,7 +167,7 @@ Modes work as in Vim: Normal, Insert and Command.
 Useful commands: `:q` (`:q!` to quit with undelivered messages), `:reconnect`, `:reload`,
 `:search <text>`, `:help`, `:markdown`.
 
-Most other actions are `g` sequences (`gt` thread, `gq` quote, `gx` open a link, `gi` room info,
+Most other actions are `g` sequences (`gt` thread, `gq` quote, `gx` open a link, `ga` press a button such as a poll option, `gi` room info,
 `gT` thread list, and more). `:help` has the full, current list.
 
 ## Develop
