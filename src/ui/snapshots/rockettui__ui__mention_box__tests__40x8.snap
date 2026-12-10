@@ -4,8 +4,8 @@ expression: screen
 ---
 ┌ Rooms ───────────────────┐┌ Mention ─┐
 │  Unread                  ││@b        │
-│> *   #general            │└──────────┘
-│  *   &dev-team           │┏ Input ━━━┓
-│  *   @alice              │┃@         ┃
+│>  # general              │└──────────┘
+│   & dev-team             │┏ Input ━━━┓
+│     alice                │┃@         ┃
 └──────────────────────────┘┗━━━━━━━━━━┛
  INSERT  general

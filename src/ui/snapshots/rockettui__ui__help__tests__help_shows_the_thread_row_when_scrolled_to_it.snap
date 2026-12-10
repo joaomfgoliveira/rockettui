@@ -4,18 +4,18 @@ expression: out
 ---
 ┏ Rooms ━━━━━━━━━━━━━━━━━━━┓┌ Help (q to close) ───────────────────────────────┐
 ┃  Unread                  ┃│gt                 open the thread of the message │
-┃> *   #general            ┃│p                  paste an image from the clipboa│
-┃  *   &dev-team           ┃│N                  previous match, toward newer me│
-┃  *   @alice              ┃│gq                 quote the message under the cur│
+┃>  # general              ┃│p                  paste an image from the clipboa│
+┃   & dev-team             ┃│N                  previous match, toward newer me│
+┃     alice                ┃│gq                 quote the message under the cur│
 ┃  Folders                 ┃│gR                 reply in the thread of the mess│
 ┃  ▾ Work (1)              ┃│r                  retry a failed message         │
-┃        ~design-review    ┃│gi                 show or hide the room's topic, │
-┃        +platform         ┃│?                  show what the selected object c│
+┃    ~ design-review       ┃│gi                 show or hide the room's topic, │
+┃    + platform            ┃│?                  show what the selected object c│
 ┃  ▾ People (1)            ┃│gr                 show who reacted to the message│
 ┃  Recent                  ┃│:                  start a : command              │
-┃      #random             ┃│<C-k>              switch to another room by name │
-┃      &secrets [e2e]      ┃│a                  type a message (: @ # complete)│
-┃      #quiet              ┃│i                  type a message (: @ # complete)│
+┃   # random               ┃│<C-k>              switch to another room by name │
+┃   & secrets [e2e]        ┃│a                  type a message (: @ # complete)│
+┃   # quiet                ┃│i                  type a message (: @ # complete)│
 ┃                          ┃│o                  type a message (: @ # complete)│
 ┃                          ┃│gV                 watch the video of the message │
 ┃                          ┃│                                                  │

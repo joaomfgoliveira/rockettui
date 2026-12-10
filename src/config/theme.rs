@@ -200,7 +200,7 @@ impl Default for Markers {
         Markers {
             fold_open: "\u{25be} ".to_string(),
             fold_closed: "\u{25b8} ".to_string(),
-            unread: "* ".to_string(),
+            unread: "".to_string(),
             cursor: "> ".to_string(),
             encrypted: " [e2e]".to_string(),
             channel: glyph(RoomKind::Channel),
@@ -1894,7 +1894,7 @@ mod tests {
         assert_eq!(out[0].key.as_deref(), Some("markers.bogus"));
         // A rejected marker keeps its default.
         let (theme, _) = parse_str("[markers]\nunread = \"\\u202e\"\n");
-        assert_eq!(theme.markers.unread, "* ");
+        assert_eq!(theme.markers.unread, "");
     }
 
     #[test]
@@ -1911,7 +1911,7 @@ mod tests {
         }
         assert_eq!(m.fold_open, "\u{25be} ");
         assert_eq!(m.fold_closed, "\u{25b8} ");
-        assert_eq!(m.unread, "* ");
+        assert_eq!(m.unread, "");
         assert_eq!(m.cursor, "> ");
         assert_eq!(m.encrypted, " [e2e]");
         assert_eq!(Theme::default().border_type_focused, BorderType::Thick);

@@ -18,7 +18,7 @@ The sidebar SHALL group rooms into Unread, Folders and the rest, with the rest o
 
 #### Scenario: Unread room
 - **WHEN** a subscription has unread messages
-- **THEN** the room is shown in Unread with an unread marker and its unread count after the name
+- **THEN** the room is shown in Unread with its unread count after the name, and with the unread marker when the theme sets one
 
 #### Scenario: Mentions do not reorder
 - **WHEN** a room in Unread gains a mention
@@ -93,3 +93,18 @@ The thread badge of a room (see `thread-unread`) SHALL come after the unread cou
 #### Scenario: Order
 - **WHEN** a room has a count, a mention badge and a thread badge
 - **THEN** the row shows them in that order
+
+### Requirement: Room row layout
+A room row SHALL show its kind glyph followed by one space, then the name (`# general`); a direct message SHALL show no glyph (see `dm-presence`). Rooms under Unread and Recent SHALL start one space in, and rooms inside a folder two. The built-in unread marker SHALL be empty, so an unread room is told by its count and style; `markers.unread` SHALL still set one.
+
+#### Scenario: Channel
+- **WHEN** the sidebar lists the channel `general`
+- **THEN** its row reads `# general`
+
+#### Scenario: Indent
+- **WHEN** a room is listed under Unread and another inside a folder
+- **THEN** the second starts one column to the right of the first
+
+#### Scenario: Theme sets an unread marker
+- **WHEN** `theme.toml` sets `markers.unread` to `!! `
+- **THEN** unread rows start with `!! `

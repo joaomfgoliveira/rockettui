@@ -4,8 +4,8 @@ expression: out
 ---
 ┏ Rooms ━━━━━━━━━━━━━━━━━━━┓┌ Messages ┐
 ┃  Unread                  ┃┌ ? ───────┐
-┃> *   #general            ┃│Room      │
-┃  *   &dev-team           ┃│<CR>  open│
-┃  *   @alice              ┃│?     all │
+┃>  # general              ┃│Room      │
+┃   & dev-team             ┃│<CR>  open│
+┃     alice                ┃│?     all │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────┘
  NORMAL  -
