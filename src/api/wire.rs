@@ -205,6 +205,18 @@ pub struct ThreadsListResp {
     pub total: u32,
 }
 
+/// The success body of `rooms.media`: the stored file, of which only the id is read.
+#[derive(Deserialize)]
+pub struct MediaResp {
+    pub file: MediaFile,
+}
+
+#[derive(Deserialize)]
+pub struct MediaFile {
+    #[serde(rename = "_id")]
+    pub id: String,
+}
+
 /// The success body of `chat.sendMessage` and of `chat.getMessage`: the one message, as stored.
 #[derive(Deserialize)]
 pub struct MessageResp {

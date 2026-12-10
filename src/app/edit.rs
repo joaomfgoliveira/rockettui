@@ -42,6 +42,21 @@ pub struct Editing {
     in_flight: bool,
 }
 
+#[cfg(test)]
+impl Editing {
+    /// An edit of message `m` of `room`, for the tests of other modules.
+    pub(crate) fn for_test(room: RoomId) -> Self {
+        Editing {
+            room,
+            id: "m".to_string(),
+            original: String::new(),
+            quote_link: None,
+            stash: InputBuffer::new(),
+            in_flight: false,
+        }
+    }
+}
+
 /// A question waiting for one key. No `Debug`: nothing in it is text, but it stays out of logs.
 #[derive(Clone, PartialEq)]
 pub enum Confirm {

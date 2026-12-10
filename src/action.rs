@@ -130,6 +130,9 @@ pub enum Action {
     /// Normal mode (`gi`): show or hide the room info banner (topic, description, announcement)
     /// at the top of the message pane.
     ToggleRoomInfo,
+    /// Read the system clipboard: an image becomes a chip in the draft, text is pasted as a paste
+    /// (`clipboard-image-paste`). Asks for `Effect::ReadClipboard`.
+    PasteClipboard,
     /// Insert mode (`<C-b>`), reply to a thread: toggle whether it is also shown in the channel.
     ToggleReplyToChannel,
     /// Normal mode, messages or thread pane focused (`gf`): follow the thread of the message under
@@ -158,6 +161,8 @@ pub enum Action {
     /// Seconds since the Unix epoch, produced by the run loop (the reducer never reads a clock).
     Clock(i64),
     Paste(String),
+    /// What `Effect::ReadClipboard` found. `Debug` prints sizes only.
+    ClipboardRead(Result<crate::clipboard::Clip, crate::clipboard::ClipboardError>),
     RoomsLoaded(Vec<Room>),
     FoldersLoaded(Vec<Folder>),
     MessagesLoaded(RoomId, Vec<Message>),
@@ -562,6 +567,7 @@ impl std::fmt::Debug for Action {
             Action::QuoteMessage => write!(f, "QuoteMessage"),
             Action::CancelQuote => write!(f, "CancelQuote"),
             Action::ToggleRoomInfo => write!(f, "ToggleRoomInfo"),
+            Action::PasteClipboard => write!(f, "PasteClipboard"),
             Action::ToggleReplyToChannel => write!(f, "ToggleReplyToChannel"),
             Action::CloseThread => write!(f, "CloseThread"),
             Action::ShowHelp => write!(f, "ShowHelp"),
@@ -576,6 +582,7 @@ impl std::fmt::Debug for Action {
             Action::Resize(w, h) => write!(f, "Resize({w}, {h})"),
             Action::Clock(secs) => write!(f, "Clock({secs})"),
             Action::Paste(text) => write!(f, "Paste(<{} bytes>)", text.len()),
+            Action::ClipboardRead(read) => write!(f, "ClipboardRead({read:?})"),
             Action::RoomsLoaded(rooms) => write!(f, "RoomsLoaded(<{} rooms>)", rooms.len()),
             Action::FoldersLoaded(folders) => {
                 write!(f, "FoldersLoaded(<{} folders>)", folders.len())
@@ -776,6 +783,21 @@ mod tests {
     fn debug_redacts() {
         let paste = format!("{:?}", Action::Paste("SENTINEL-PASTE-91c2".to_string()));
         assert!(!paste.contains("SENTINEL-PASTE-91c2"));
+
+        let image = crate::clipboard::ClipboardImage {
+            kind: crate::clipboard::ImageKind::Png,
+            bytes: std::sync::Arc::from(&b"SENTINEL-IMAGE-5e1a"[..]),
+        };
+        let read = format!(
+            "{:?}",
+            Action::ClipboardRead(Ok(crate::clipboard::Clip::Image(image)))
+        );
+        assert!(!read.contains("SENTINEL-IMAGE-5e1a"));
+        let read = format!(
+            "{:?}",
+            Action::ClipboardRead(Ok(crate::clipboard::Clip::Text("SENTINEL-CLIP-77".into())))
+        );
+        assert!(!read.contains("SENTINEL-CLIP-77"));
 
         let insert = format!("{:?}", Action::InsertChar('Z'));
         assert!(!insert.contains('Z'));

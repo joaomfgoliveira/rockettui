@@ -4,6 +4,7 @@
 pub mod action;
 pub mod api;
 pub mod app;
+pub mod clipboard;
 pub mod config;
 pub mod data;
 pub mod download;

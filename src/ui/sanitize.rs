@@ -22,12 +22,18 @@ fn is_spoofing(c: char) -> bool {
         | 0xfeff                     // BOM / zero-width no-break space
         | 0xe0000..=0xe007f          // Unicode tag block
         | INTERNAL_FIRST..=INTERNAL_LAST // the client's own emoji cells (see `ui::emoji`)
+        | CHIP_FIRST..=CHIP_LAST     // the draft's image chips (see `app::input_buf`)
     )
 }
 
 /// The first and last character of the private-use range the client keeps for its own emoji cells
 /// (the kitty placeholder `U+10EEEE`, the stand-in and the image cells; see `ui::emoji`). Server
 /// text can never hold one, so only the client's own emission can draw an image.
+/// The private-use range of the draft's image chips: one character per chip, `CHIP_FIRST + n` for
+/// chip number `n`. The draft writes them itself; no typed, pasted or server text can hold one.
+pub const CHIP_FIRST: u32 = 0xf_0000;
+pub const CHIP_LAST: u32 = 0xf_00ff;
+
 pub const INTERNAL_FIRST: u32 = 0x10_8000;
 pub const INTERNAL_LAST: u32 = 0x10_fffd;
 
@@ -134,8 +140,8 @@ mod tests {
         }
         // Neighbouring private-use characters stay (icon fonts).
         assert_eq!(
-            sanitize("\u{f0001}\u{e000}\u{107fff}"),
-            "\u{f0001}\u{e000}\u{107fff}"
+            sanitize("\u{f0100}\u{e000}\u{107fff}"),
+            "\u{f0100}\u{e000}\u{107fff}"
         );
     }
 

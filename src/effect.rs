@@ -192,6 +192,9 @@ pub enum OpenError {
 /// One IO intent: a fetch, or one send attempt.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
+    /// Read the system clipboard with `wl-paste` or `xclip`. Answers `Action::ClipboardRead`.
+    /// Needs no server.
+    ReadClipboard,
     /// Show one desktop notification. Answers `Action::NotifyFailed` when it cannot be shown.
     Notify(crate::app::notify::Notice),
     /// Load the joined rooms and the sidebar folders.
@@ -282,6 +285,20 @@ pub enum Effect {
         tmid: Option<String>,
         /// A thread reply that is also shown in the channel.
         tshow: bool,
+    },
+    /// Send one image as an upload: `POST rooms.media` then `POST rooms.mediaConfirm` (see
+    /// `Client::upload_image`), with `text` as the message. Like `SendMessage` it is one send of
+    /// the room's queue and answers `Action::MessageSent` or `Action::SendFailed`, addressed by
+    /// `room` and `id`; unlike it, the server picks the id of the stored message, so there is no
+    /// reconcile step. `Debug` prints the size of the image, never the bytes.
+    UploadImage {
+        room: RoomId,
+        id: String,
+        text: SendText,
+        /// The parent of the thread this upload replies to.
+        tmid: Option<String>,
+        image: crate::clipboard::ClipboardImage,
+        file_name: String,
     },
     /// Replace the text of message `id` of `room` with `POST chat.update`. Not a send: it uses no
     /// queue and no `SendState`. Answers `Action::EditDone` or `Action::EditFailed`, addressed by
@@ -414,6 +431,7 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
         Effect::OpenFile { command, file } => return vec![open_file(command, file).await],
         Effect::OpenUrl { command, url } => return vec![open_url(command, url).await],
         Effect::Notify(notice) => return notify(notice).await,
+        Effect::ReadClipboard => return vec![read_clipboard().await],
         _ => {}
     }
     let client = match client {
@@ -480,7 +498,9 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
                     newer_id,
                     error,
                 },
-                Effect::SendMessage { room, id, .. } => Action::SendFailed { room, id, error },
+                Effect::SendMessage { room, id, .. } | Effect::UploadImage { room, id, .. } => {
+                    Action::SendFailed { room, id, error }
+                }
                 Effect::EditMessage { room, id, .. } => Action::EditFailed { room, id, error },
                 Effect::DeleteMessage { room, id } => Action::DeleteFailed { room, id, error },
                 Effect::React { .. } => Action::ReactFailed { error },
@@ -507,7 +527,10 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
                     error: crate::api::DownloadError::Failed,
                 },
                 // Handled before the client was looked at.
-                Effect::OpenFile { .. } | Effect::OpenUrl { .. } | Effect::Notify(_) => {
+                Effect::OpenFile { .. }
+                | Effect::OpenUrl { .. }
+                | Effect::Notify(_)
+                | Effect::ReadClipboard => {
                     return Vec::new();
                 }
             }];
@@ -697,6 +720,26 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
                 }
             }
         }
+        Effect::UploadImage {
+            room,
+            id,
+            text,
+            tmid,
+            image,
+            file_name,
+        } => {
+            let thread = tmid.as_deref().map(|parent_id| crate::api::ThreadTarget {
+                parent_id,
+                also_in_channel: false,
+            });
+            match client
+                .upload_image(&room, text.as_str(), thread, &image, &file_name)
+                .await
+            {
+                Ok(message) => vec![Action::MessageSent { room, id, message }],
+                Err(error) => vec![Action::SendFailed { room, id, error }],
+            }
+        }
         Effect::EditMessage { room, id, text } => {
             match client.edit_message(&room, &id, text.as_str()).await {
                 Ok(message) => vec![Action::EditDone { room, id, message }],
@@ -795,6 +838,7 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
         | Effect::OpenFile { .. }
         | Effect::OpenUrl { .. }
         | Effect::Notify(_)
+        | Effect::ReadClipboard
         | Effect::StartVideo(_) => Vec::new(),
     }
 }
@@ -806,6 +850,19 @@ pub fn show_with(
     body: &str,
 ) -> Result<(), crate::notify::NotifyError> {
     notifier.show(title, body)
+}
+
+/// Run `Effect::ReadClipboard` with the tool of the session, off the async threads.
+async fn read_clipboard() -> Action {
+    let read = tokio::task::spawn_blocking(|| {
+        let Some(tool) = crate::clipboard::session_tool_from_env() else {
+            return Err(crate::clipboard::ClipboardError::NoSession);
+        };
+        crate::clipboard::read(&crate::clipboard::Process::new(), tool)
+    })
+    .await
+    .unwrap_or(Err(crate::clipboard::ClipboardError::Failed));
+    Action::ClipboardRead(read)
 }
 
 /// Run `Effect::Notify` with `notify-send`, off the async threads. A failure answers
@@ -1561,6 +1618,75 @@ mod tests {
                 room: general(),
                 id: "rt-test-1".to_string(),
                 error: ApiError::Unauthorized,
+            }]
+        );
+    }
+
+    fn upload_effect() -> Effect {
+        Effect::UploadImage {
+            room: general(),
+            id: "local-1".to_string(),
+            text: SendText::new(SENTINEL.to_string()),
+            tmid: None,
+            image: crate::clipboard::ClipboardImage {
+                kind: crate::clipboard::ImageKind::Png,
+                bytes: std::sync::Arc::from(&b"\x89PNG-SENTINEL-BYTES"[..]),
+            },
+            file_name: "image-1.png".to_string(),
+        }
+    }
+
+    #[tokio::test]
+    async fn upload_image_actions() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/rooms.media/general"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(
+                serde_json::json!({"file": {"_id": "f-1"}}).to_string(),
+                "application/json",
+            ))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/rooms.mediaConfirm/general/f-1"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_raw(answer("srv-1", SENTINEL), "application/json"),
+            )
+            .mount(&server)
+            .await;
+        let actions = run(Ok(client_for(&server)), upload_effect()).await;
+        match actions.as_slice() {
+            [Action::MessageSent { room, id, message }] => {
+                assert_eq!(*room, general());
+                assert_eq!(id, "local-1", "addressed by the client id of the row");
+                assert_eq!(message.id, "srv-1");
+            }
+            other => panic!("expected MessageSent, got {other:?}"),
+        }
+
+        let server = MockServer::start().await;
+        mount_send_status(&server, 500).await;
+        let actions = run(Ok(client_for(&server)), upload_effect()).await;
+        assert_eq!(
+            actions,
+            [Action::SendFailed {
+                room: general(),
+                id: "local-1".to_string(),
+                error: ApiError::Server(500),
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn upload_without_client_fails_closed() {
+        let actions = run(Err(ApiError::Client), upload_effect()).await;
+        assert_eq!(
+            actions,
+            [Action::SendFailed {
+                room: general(),
+                id: "local-1".to_string(),
+                error: ApiError::Client,
             }]
         );
     }

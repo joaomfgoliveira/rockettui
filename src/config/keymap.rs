@@ -997,6 +997,31 @@ mod tests {
     }
 
     #[test]
+    fn paste_clipboard_default_rebind_unbind() {
+        let is = |keymap: &Keymap, mode: Mode, keys: &str| {
+            matches!(
+                keymap.lookup(mode, &parse_keys(keys).unwrap()),
+                Lookup::Exact(a) if *a == Action::PasteClipboard
+            )
+        };
+        for preset in [KeymapPreset::Vim, KeymapPreset::VimExtras] {
+            let keymap = build(preset, None, &mut Vec::new());
+            assert!(is(&keymap, Mode::Insert, "<C-v>"), "{preset:?}");
+            assert!(is(&keymap, Mode::Normal, "p"), "{preset:?}");
+        }
+        let src = "[insert]\n\"<C-y>\" = \"paste_clipboard\"\n[normal]\n\"p\" = \"none\"\n";
+        assert!(errors(src).is_empty(), "{:?}", problems(src));
+        let keymap = built(src);
+        assert!(is(&keymap, Mode::Insert, "<C-y>"));
+        assert!(is(&keymap, Mode::Insert, "<C-v>"));
+        assert!(!is(&keymap, Mode::Normal, "p"));
+        assert_eq!(
+            crate::input::actions::name_of(&Action::PasteClipboard),
+            Some("paste_clipboard")
+        );
+    }
+
+    #[test]
     fn quote_actions_default_rebind_unbind() {
         let is = |keymap: &Keymap, mode: Mode, keys: &str, want: Action| {
             matches!(

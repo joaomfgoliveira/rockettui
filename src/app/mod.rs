@@ -5,6 +5,7 @@
 
 pub mod attachments;
 pub mod channels;
+pub mod clipboard;
 pub mod command;
 pub mod context;
 pub mod edit;
@@ -201,6 +202,9 @@ pub struct App {
     /// Thread replies that are not `Sent` and whose pane is closed, so they still go out in order
     /// and show again when their thread is reopened. `app::thread` moves them in and out.
     pub outbox: Vec<Message>,
+    /// The image of each pending upload row, by the row's client id. Only while the row is unsent:
+    /// `send::forget_uploads` drops the rest. In memory only; its `Debug` prints sizes.
+    pub uploads: HashMap<String, send::PendingUpload>,
     /// The client id of a send whose row was confirmed `Sent` by an incoming server copy (a
     /// realtime echo or a history page, D-21) while its POST had not answered yet. The entry keeps
     /// that room's single in-flight slot occupied until the request's own `MessageSent` or
@@ -374,6 +378,7 @@ impl App {
             drafts: HashMap::new(),
             input_target: InputTarget::Room,
             outbox: Vec::new(),
+            uploads: HashMap::new(),
             awaiting_answer: HashMap::new(),
             local_seq: 0,
             id_prefix: "local-".to_string(),
