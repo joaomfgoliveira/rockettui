@@ -277,6 +277,10 @@ pub struct WireMsg {
     /// a `url` and a `meta` object. Read leniently, like `mentions`. Never printed.
     #[serde(default)]
     pub urls: Option<serde_json::Value>,
+    /// The UI Kit blocks an app attached (a poll, for one): a list of objects with a `type`. Read
+    /// leniently, like `mentions`. Never printed.
+    #[serde(default)]
+    pub blocks: Option<serde_json::Value>,
 }
 
 /// One reaction of a message: the shortcode as the server writes it (`:+1:`, with the colons) and

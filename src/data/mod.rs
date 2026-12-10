@@ -381,6 +381,30 @@ pub struct Message {
     /// (`link-preview`), in the order the server lists them; empty when there are none. Private:
     /// untrusted page text, never logged or formatted.
     pub previews: Vec<LinkPreview>,
+    /// The UI Kit blocks an app attached to the message (`message-app-blocks`), flattened to what
+    /// is drawn, in order; empty when there are none. Private: untrusted text, never logged.
+    pub blocks: Vec<AppBlock>,
+}
+
+/// One drawn part of an app's blocks: a line of text (a section, a field or a context element)
+/// that may carry the label of a button or menu beside it, or a rule. Never fetched or acted on.
+#[derive(Clone, PartialEq)]
+pub enum AppBlock {
+    Text {
+        text: String,
+        /// A context line, drawn dim.
+        dim: bool,
+        /// The label of the button or menu of a section; shown, never usable.
+        action: Option<String>,
+    },
+    Rule,
+}
+
+/// Redacting `Debug`: nothing of the text is printed.
+impl std::fmt::Debug for AppBlock {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AppBlock").finish_non_exhaustive()
+    }
 }
 
 /// What the server knows about one link of a message: its target and the text of its page. Every
@@ -566,6 +590,7 @@ impl std::fmt::Debug for Message {
             .field("attachments", &self.attachments.len())
             .field("quote", &self.quote)
             .field("previews", &self.previews.len())
+            .field("blocks", &self.blocks.len())
             .finish()
     }
 }
@@ -622,6 +647,24 @@ mod tests {
     }
 
     #[test]
+    fn debug_shows_only_the_number_of_blocks() {
+        let mut message = crate::test_util::sample_message("m1");
+        message.blocks = vec![AppBlock::Text {
+            text: "SENTINEL-TEXT".to_string(),
+            dim: false,
+            action: Some("SENTINEL-LABEL".to_string()),
+        }];
+        for shown in [
+            format!("{message:?}"),
+            format!("{message:#?}"),
+            format!("{:?}", message.blocks[0]),
+        ] {
+            assert!(!shown.contains("SENTINEL"), "{shown}");
+        }
+        assert!(format!("{message:?}").contains("blocks: 1"));
+    }
+
+    #[test]
     fn debug_shows_only_the_number_of_previews() {
         let mut message = crate::test_util::sample_message("m1");
         message.previews = vec![LinkPreview {
@@ -652,6 +695,7 @@ mod tests {
             refs: None,
             quote: None,
             previews: Vec::new(),
+            blocks: Vec::new(),
             attachments: Vec::new(),
             reactions: vec![Reaction {
                 name: "SENTINEL-REACTION-5c1e".to_string(),
@@ -701,6 +745,7 @@ mod tests {
             refs: None,
             quote: None,
             previews: Vec::new(),
+            blocks: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
             id: "general-000".to_string(),

@@ -123,6 +123,7 @@ fn messages(room: &str, count: usize) -> Vec<Message> {
                 refs: None,
                 quote: None,
                 previews: Vec::new(),
+                blocks: Vec::new(),
                 attachments: Vec::new(),
                 reactions: Vec::new(),
                 id: format!("{room}-{n:03}"),

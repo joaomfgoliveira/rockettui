@@ -1,0 +1,24 @@
+---
+source: src/ui/messages.rs
+expression: terminal.backend()
+---
+"┏ quiet ━━━━━━━━━━━━━━━━━━ Threads (gT) unread (0) ┓"
+"┃── 1970-01-01 ────────────────────────────────────┃"
+"┃alice                                        00:01┃"
+"┃  deploy plan                                     ┃"
+"┃  -> 3 replies, last 00:11                        ┃"
+"┃alice                                        00:02┃"
+"┃  who owns the rollback                           ┃"
+"┃  -> 1 reply, last 00:11                          ┃"
+"┃alice                                        00:11┃"
+"┃  [thread] done, also here                        ┃"
+"┃alice                                        00:12┃"
+"┃  Lunch?                                          ┃"
+"┃  ────────────────────────────────────────────────┃"
+"┃  Pizza [ Vote ]                                  ┃"
+"┃  2 votes (66%)                                   ┃"
+"┃  alice, bob                                      ┃"
+"┃  Sushi [ Vote ]                                  ┃"
+"┃  1 vote (33%)                                    ┃"
+"┃                                                  ┃"
+"┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛"

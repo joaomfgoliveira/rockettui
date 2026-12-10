@@ -663,6 +663,7 @@ mod tests {
                 refs: None,
                 quote: None,
                 previews: Vec::new(),
+                blocks: Vec::new(),
                 attachments: Vec::new(),
                 reactions: Vec::new(),
                 id: "long-author".to_string(),
@@ -706,6 +707,7 @@ mod tests {
             refs: None,
             quote: None,
             previews: Vec::new(),
+            blocks: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
             id: "hostile".to_string(),
@@ -755,6 +757,7 @@ mod tests {
             refs: None,
             quote: None,
             previews: Vec::new(),
+            blocks: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
             id: id.to_string(),
@@ -887,6 +890,7 @@ mod tests {
             refs: None,
             quote: None,
             previews: Vec::new(),
+            blocks: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
             id: id.to_string(),
@@ -1025,6 +1029,7 @@ mod tests {
             refs: None,
             quote: None,
             previews: Vec::new(),
+            blocks: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
         }
@@ -1270,6 +1275,7 @@ mod tests {
             refs: None,
             quote: None,
             previews: Vec::new(),
+            blocks: Vec::new(),
             attachments: Vec::new(),
             reactions,
             id: id.to_string(),
@@ -1383,6 +1389,7 @@ mod tests {
             refs: None,
             quote: None,
             previews: Vec::new(),
+            blocks: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
             id: id.to_string(),
@@ -1403,6 +1410,7 @@ mod tests {
                     refs: None,
                     quote: None,
                     previews: Vec::new(),
+                    blocks: Vec::new(),
                     attachments: Vec::new(),
                     ..msg("1", 60, "deploy plan")
                 },
@@ -1413,6 +1421,7 @@ mod tests {
                     refs: None,
                     quote: None,
                     previews: Vec::new(),
+                    blocks: Vec::new(),
                     attachments: Vec::new(),
                     ..msg("2", 120, "who owns the rollback")
                 },
@@ -1441,6 +1450,34 @@ mod tests {
             description: Some("What the post says, in a sentence or two.".to_string()),
         }];
         app
+    }
+
+    #[test]
+    fn a_poll_is_drawn_under_the_message_52x20() {
+        use crate::data::AppBlock::{Rule, Text};
+        let mut app = app_with_threads(wrap::MessageLayout::TwoLine);
+        let room = RoomId("quiet".to_string());
+        let last = app.messages.get_mut(&room).unwrap().last_mut().unwrap();
+        last.body = "Lunch?".to_string();
+        let text = |t: &str, dim: bool, action: Option<&str>| Text {
+            text: t.to_string(),
+            dim,
+            action: action.map(str::to_string),
+        };
+        last.blocks = vec![
+            text("Lunch?", false, Some("...")),
+            Rule,
+            text("Pizza", false, Some("Vote")),
+            text("2 votes (66%)", true, None),
+            text("alice, bob", true, None),
+            text("Sushi", false, Some("Vote")),
+            text("1 vote (33%)", true, None),
+        ];
+        let terminal = render_pane(&app);
+        let shown = all_text(&terminal);
+        assert!(shown.contains("Pizza [ Vote ]"), "{shown}");
+        assert_eq!(shown.matches("Lunch?").count(), 1, "{shown}");
+        insta::assert_snapshot!(terminal.backend());
     }
 
     #[test]
@@ -1762,6 +1799,7 @@ mod tests {
             refs: None,
             quote: None,
             previews: Vec::new(),
+            blocks: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
             id: id.to_string(),
@@ -1979,6 +2017,7 @@ mod tests {
             refs: None,
             quote: None,
             previews: Vec::new(),
+            blocks: Vec::new(),
             attachments: Vec::new(),
         }
     }

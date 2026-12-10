@@ -6,9 +6,9 @@
 use crate::api::wire::{ApiDate, WireMsg, WirePrefs, WireRoom, WireSub};
 use crate::api::{HistoryPage, SearchHits, THREAD_ROW_TEXT_CHARS, ThreadRow};
 use crate::data::{
-    Attachment, AttachmentKind, CustomEmoji, Folder, FolderId, LinkPreview, Message, MessageKind,
-    NotifyLevel, NotifyPrefs, Quote, Reaction, Refs, Room, RoomId, RoomInfo, RoomKind, SendState,
-    ThreadUnread, Unread,
+    AppBlock, Attachment, AttachmentKind, CustomEmoji, Folder, FolderId, LinkPreview, Message,
+    MessageKind, NotifyLevel, NotifyPrefs, Quote, Reaction, Refs, Room, RoomId, RoomInfo, RoomKind,
+    SendState, ThreadUnread, Unread,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -305,6 +305,11 @@ pub fn message(room: &RoomId, msg: WireMsg) -> Message {
     } else {
         Vec::new()
     };
+    let blocks = if kind == MessageKind::Normal && msg.t.is_none() {
+        app_blocks(msg.blocks.as_ref())
+    } else {
+        Vec::new()
+    };
     Message {
         id: msg.id,
         room_id: room.clone(),
@@ -325,7 +330,94 @@ pub fn message(room: &RoomId, msg: WireMsg) -> Message {
         attachments,
         quote,
         previews,
+        blocks,
     }
+}
+
+/// Most block parts kept for one message; the pane draws fewer and says how many it left out.
+const MAX_APP_BLOCKS: usize = 60;
+/// Longest text kept for one block part, in characters.
+const MAX_BLOCK_TEXT: usize = 500;
+
+/// The text of a UI Kit text object (`plain_text` or `mrkdwn`, spelled `mrkdown` in some docs):
+/// anything with a string `text`, trimmed and cut, `None` when empty.
+fn block_text(object: Option<&serde_json::Value>) -> Option<String> {
+    let s = object?.get("text")?.as_str()?.trim();
+    (!s.is_empty()).then(|| s.chars().take(MAX_BLOCK_TEXT).collect())
+}
+
+/// The label of a button, or a fixed mark for an overflow menu; `None` for any other accessory.
+fn block_action(accessory: Option<&serde_json::Value>) -> Option<String> {
+    let accessory = accessory?;
+    match accessory.get("type")?.as_str()? {
+        "button" => block_text(accessory.get("text")),
+        "overflow" => Some("...".to_string()),
+        _ => None,
+    }
+}
+
+/// The blocks of one wire message flattened for drawing. `section` gives its text (then each field)
+/// with the label of its button or menu on the first line; `context` gives the text of each of its
+/// text elements, dim; `divider` gives a rule. Every other block, and any entry that does not fit,
+/// is skipped. No URL is requested.
+fn app_blocks(blocks: Option<&serde_json::Value>) -> Vec<AppBlock> {
+    let Some(serde_json::Value::Array(entries)) = blocks else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries {
+        match entry.get("type").and_then(|t| t.as_str()) {
+            Some("section") => {
+                let mut action = block_action(entry.get("accessory"));
+                if let Some(text) = block_text(entry.get("text")) {
+                    out.push(AppBlock::Text {
+                        text,
+                        dim: false,
+                        action: action.take(),
+                    });
+                }
+                if let Some(serde_json::Value::Array(fields)) = entry.get("fields") {
+                    for field in fields {
+                        if let Some(text) = block_text(Some(field)) {
+                            out.push(AppBlock::Text {
+                                text,
+                                dim: false,
+                                action: action.take(),
+                            });
+                        }
+                    }
+                }
+                // A button on a section with no text still shows.
+                if let Some(label) = action {
+                    out.push(AppBlock::Text {
+                        text: String::new(),
+                        dim: false,
+                        action: Some(label),
+                    });
+                }
+            }
+            Some("context") => {
+                if let Some(serde_json::Value::Array(elements)) = entry.get("elements") {
+                    for element in elements {
+                        if let Some(text) = block_text(Some(element)) {
+                            out.push(AppBlock::Text {
+                                text,
+                                dim: true,
+                                action: None,
+                            });
+                        }
+                    }
+                }
+            }
+            Some("divider") => out.push(AppBlock::Rule),
+            _ => {}
+        }
+        if out.len() >= MAX_APP_BLOCKS {
+            out.truncate(MAX_APP_BLOCKS);
+            break;
+        }
+    }
+    out
 }
 
 /// Most previews kept for one message: more than the pane draws, so it can say how many it left out.
@@ -2271,5 +2363,79 @@ mod tests {
             assert!(!shown.contains(secret), "{secret} reached Debug: {shown}");
         }
         assert!(shown.contains("text_len"));
+    }
+
+    fn blocks_of(blocks: serde_json::Value) -> Vec<AppBlock> {
+        let wire: WireMsg = serde_json::from_value(serde_json::json!({
+            "_id": "p1", "msg": "Lunch?", "rid": "r1",
+            "ts": "2024-01-01T00:00:00.000Z",
+            "u": {"_id": "u1", "username": "alice"},
+            "blocks": blocks,
+        }))
+        .unwrap();
+        message(&RoomId("r1".to_string()), wire).blocks
+    }
+
+    fn plain(t: &str) -> serde_json::Value {
+        serde_json::json!({"type": "plain_text", "text": t})
+    }
+
+    #[test]
+    fn a_poll_message_flattens_to_text_rules_and_labels() {
+        let blocks = blocks_of(serde_json::json!([
+            {"type": "section", "text": plain("Lunch?"),
+             "accessory": {"type": "overflow", "actionId": "finish", "options": []}},
+            {"type": "divider"},
+            {"type": "section", "text": plain("Pizza"),
+             "accessory": {"type": "button", "actionId": "vote", "value": "0", "text": plain("Vote")}},
+            {"type": "context", "elements": [{"type": "mrkdwn", "text": "2 votes"}]},
+            {"type": "context", "elements": [{"type": "mrkdown", "text": "alice, bob"}]},
+        ]));
+        let shown: Vec<(String, bool, Option<String>)> = blocks
+            .iter()
+            .map(|b| match b {
+                AppBlock::Text { text, dim, action } => (text.clone(), *dim, action.clone()),
+                AppBlock::Rule => ("--".to_string(), false, None),
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("Lunch?".to_string(), false, Some("...".to_string())),
+                ("--".to_string(), false, None),
+                ("Pizza".to_string(), false, Some("Vote".to_string())),
+                ("2 votes".to_string(), true, None),
+                ("alice, bob".to_string(), true, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn blocks_that_do_not_fit_are_skipped() {
+        assert!(blocks_of(serde_json::json!("nope")).is_empty());
+        assert!(blocks_of(serde_json::json!([1, null, {"type": 3}, {"type": "image"}])).is_empty());
+        let kept = blocks_of(serde_json::json!([
+            {"type": "input"},
+            {"type": "section", "text": {"type": "plain_text"}},
+            {"type": "section", "fields": [plain("a"), 5, plain("b")]},
+        ]));
+        assert_eq!(kept.len(), 2, "the two fields stay, the rest is skipped");
+    }
+
+    #[test]
+    fn huge_blocks_are_bounded() {
+        let many: Vec<_> = (0..500)
+            .map(|i| serde_json::json!({"type": "section", "text": plain(&format!("o{i}"))}))
+            .collect();
+        assert_eq!(
+            blocks_of(serde_json::Value::Array(many)).len(),
+            MAX_APP_BLOCKS
+        );
+        let long = "x".repeat(5000);
+        let one = blocks_of(serde_json::json!([{"type": "section", "text": plain(&long)}]));
+        match &one[0] {
+            AppBlock::Text { text, .. } => assert_eq!(text.chars().count(), MAX_BLOCK_TEXT),
+            AppBlock::Rule => panic!("a text"),
+        }
     }
 }

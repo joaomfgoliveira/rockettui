@@ -1272,6 +1272,7 @@ mod tests {
             refs: None,
             quote: None,
             previews: Vec::new(),
+            blocks: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
             id: id.to_string(),

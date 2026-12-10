@@ -280,13 +280,14 @@ pub fn anchored<R>(app: &mut App, room: &RoomId, change: impl FnOnce(&mut App) -
 
 /// True when `message` differs from the held copy `held` in what a live update changes: the text,
 /// the edited state, the reactions, the link previews (the server often attaches them to a message
-/// that was already delivered, once it has fetched the page) and, for a thread parent, the reply
+/// that was already delivered, once it has fetched the page), the app blocks (a vote rewrites them) and, for a thread parent, the reply
 /// count and last reply time.
 pub fn changed(held: &Message, message: &Message) -> bool {
     held.body != message.body
         || held.edited != message.edited
         || held.reactions != message.reactions
         || held.previews != message.previews
+        || held.blocks != message.blocks
         || held.tcount != message.tcount
         || held.tlm != message.tlm
         || (message.followers.is_some() && held.followers != message.followers)
@@ -324,6 +325,7 @@ pub fn tombstone_slot(slot: &mut Message) {
     slot.kind = MessageKind::Deleted;
     slot.edited = false;
     slot.previews.clear();
+    slot.blocks.clear();
     // A tombstone shows nothing of the message, reactions included (as `map::message` maps it).
     slot.reactions.clear();
 }
@@ -719,6 +721,7 @@ mod tests {
                 refs: None,
                 quote: None,
                 previews: Vec::new(),
+                blocks: Vec::new(),
                 attachments: Vec::new(),
                 reactions: Vec::new(),
                 id: "long-author".to_string(),
@@ -826,6 +829,7 @@ mod tests {
             refs: None,
             quote: None,
             previews: Vec::new(),
+            blocks: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
             id: id.to_string(),

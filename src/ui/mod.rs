@@ -1,5 +1,6 @@
 //! The view: a pure function of `&App` onto a ratatui `Frame`. It never mutates `App`.
 
+pub mod app_blocks;
 pub mod attachment;
 pub mod blocks;
 pub mod channels;
@@ -147,6 +148,7 @@ mod tests {
                 refs: None,
                 quote: None,
                 previews: Vec::new(),
+                blocks: Vec::new(),
                 attachments: Vec::new(),
                 reactions: Vec::new(),
                 id: "hostile-0".to_string(),

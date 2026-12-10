@@ -132,6 +132,7 @@ mod tests {
             refs: None,
             quote: None,
             previews: Vec::new(),
+            blocks: Vec::new(),
             attachments: Vec::new(),
         }
     }
@@ -152,6 +153,7 @@ mod tests {
                     refs: None,
                     quote: None,
                     previews: Vec::new(),
+                    blocks: Vec::new(),
                     attachments: Vec::new(),
                     ..msg("1", 60, "alice", "deploy plan: who takes the rollback?")
                 },

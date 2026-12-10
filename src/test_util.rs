@@ -115,6 +115,7 @@ pub(crate) fn sample_message(id: &str) -> crate::data::Message {
         refs: None,
         quote: None,
         previews: Vec::new(),
+        blocks: Vec::new(),
         attachments: Vec::new(),
         reactions: Vec::new(),
     }
