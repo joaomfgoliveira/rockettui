@@ -4,11 +4,11 @@ expression: shown
 ---
 ┌ Rooms ───────────────────┐┏ general ━━━━━━━━━━━━━━━━ Threads (gT) unread (0) ┓
 │  Unread ┌ Press ───────────────────────────────────────────────────┐         ┃
-│>  # gene│ Pizza                                                    │         ┃
-│   & dev-│ Sushi                                                    │─────────┃
-│     alic│ Salad                                                    │         ┃
-│  Folders└───────────────────────── j/k move  Enter send  Esc close ┘         ┃
-│  ▾ Work (1)              │┃                                                  ┃
+│>  # gene│ Finish the poll                                          │         ┃
+│   & dev-│ Pizza                                                    │─────────┃
+│     alic│ Sushi                                                    │         ┃
+│  Folders│ Salad                                                    │         ┃
+│  ▾ Work └───────────────────────── j/k move  Enter send  Esc close ┘         ┃
 │    ~ design-review       │┃                                                  ┃
 │    + platform            │┃                                                  ┃
 │  ▾ People (1)            │┃                                                  ┃

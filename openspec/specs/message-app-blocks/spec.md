@@ -66,7 +66,7 @@ When the first drawn block is a section whose text equals the message text, the 
 - **THEN** `Lunch?` is drawn once
 
 ### Requirement: Interactive elements are shown, not usable
-A section accessory or context element that is a `button` or an `overflow` menu SHALL be drawn as a dim label with the element's text. Drawing SHALL NOT take a key or send anything; a button can be pressed only through `app_action` (`message-app-actions`). An overflow menu SHALL NOT be pressable. Pressing a key that would otherwise act on the message SHALL behave as before.
+A section accessory or context element that is a `button` or an `overflow` menu SHALL be drawn as a dim label with the element's text, and a menu as a fixed mark. Drawing SHALL NOT take a key or send anything; a button, or an option of a menu, can be pressed only through `app_action` (`message-app-actions`). Pressing a key that would otherwise act on the message SHALL behave as before.
 
 #### Scenario: Vote button
 - **WHEN** an option section has a `vote` button
@@ -74,7 +74,7 @@ A section accessory or context element that is a `button` or an `overflow` menu 
 
 #### Scenario: Overflow menu
 - **WHEN** a section has an overflow menu
-- **THEN** its mark is drawn and no key presses it
+- **THEN** its mark is drawn and only `app_action` can choose one of its options
 
 ### Requirement: Blocks follow the message
 The drawn blocks SHALL always reflect the latest `blocks` of the message: a realtime update that replaces the message replaces them, and a message that arrives without `blocks` loses them. A system message or a deleted line SHALL draw none.
