@@ -306,6 +306,7 @@ pub fn name_of(action: &Action) -> Option<&'static str> {
         | Action::AttachmentOpened(_)
         | Action::LinkOpened(_)
         | Action::BlockActionDone(_)
+        | Action::RoomInfoFlagLoaded(_)
         | Action::VideoPosterReady { .. }
         | Action::VideoPosterFailed { .. }
         | Action::VideoFrame { .. }

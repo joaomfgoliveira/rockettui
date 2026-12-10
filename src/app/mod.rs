@@ -275,6 +275,9 @@ pub struct App {
     /// Whether the room info banner is on (`toggle_room_info`, `gi`). One flag for every room, off
     /// at startup, never saved. See `app::room_info`.
     pub room_info_shown: bool,
+    /// True once the user has toggled the banner this run: a saved flag that is read later must not
+    /// undo their choice (`app::room_info`).
+    pub room_info_touched: bool,
     /// Whether the terminal can show images (decided once at startup).
     pub graphics: emoji::Graphics,
     /// Milliseconds since the program started, set by the run loop before each draw: it picks the
@@ -405,6 +408,7 @@ impl App {
             custom_emojis: emoji::CustomEmojis::default(),
             site_url: quote::SiteUrl::default(),
             room_info_shown: false,
+            room_info_touched: false,
             graphics: emoji::Graphics::default(),
             images: emoji::Images::default(),
             attachment_images: attachments::AttachmentImages::default(),

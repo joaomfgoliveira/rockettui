@@ -1,7 +1,8 @@
 //! The room info banner (`toggle_room_info`, `gi`): the topic, announcement and description of the
 //! open room, shown at the top of the message pane.
 //!
-//! One flag for the whole client (`App::room_info_shown`), off at startup and never saved. The texts
+//! One flag for the whole client (`App::room_info_shown`), saved on every toggle and read once at
+//! start (`Effect::LoadRoomInfoFlag`, off when there is no usable file). The texts
 //! live on `Room::info`, read with the room list; turning the banner on, and opening a room while it
 //! is on, asks the server for fresh ones (`Effect::LoadRoomInfo`) so a topic changed since startup
 //! shows. The texts are untrusted: they are sanitized by the drawing code and never logged.
@@ -22,6 +23,9 @@ fn open_room_info(app: &App) -> Option<&RoomInfo> {
 /// info, and says so when the room has none to show.
 pub fn toggle(app: &mut App) {
     app.room_info_shown = !app.room_info_shown;
+    app.room_info_touched = true;
+    app.effects
+        .push(Effect::SaveRoomInfoFlag(app.room_info_shown));
     if !app.room_info_shown {
         if matches!(&app.status_msg, Some(StatusMsg::Info(text)) if text == NO_INFO) {
             app.status_msg = None;
@@ -35,6 +39,19 @@ pub fn toggle(app: &mut App) {
         app.status_msg = Some(StatusMsg::Info(NO_INFO.to_string()));
     }
     app.effects.push(Effect::LoadRoomInfo { room });
+}
+
+/// The saved flag was read at start. It sets the banner only when the user has not toggled it yet;
+/// when it turns it on, the open room's info is asked for so the banner is fresh. A late answer
+/// never undoes a choice the user made.
+pub fn on_flag_loaded(app: &mut App, on: bool) {
+    if app.room_info_touched {
+        return;
+    }
+    app.room_info_shown = on;
+    if on {
+        on_open(app);
+    }
 }
 
 /// The open room changed (called from `App::open_room`): with the banner on, refresh the new
@@ -119,7 +136,7 @@ mod tests {
         let mut app = app_with(vec![room("a", topic("hello"))], Some("a"));
         press(&mut app, "gi");
         assert!(app.room_info_shown);
-        assert_eq!(app.effects, [load("a")]);
+        assert_eq!(app.effects, [Effect::SaveRoomInfoFlag(true), load("a")]);
         assert!(app.status_msg.is_none());
     }
 
@@ -130,7 +147,7 @@ mod tests {
         app.effects.clear();
         press(&mut app, "gi");
         assert!(!app.room_info_shown);
-        assert!(app.effects.is_empty());
+        assert_eq!(app.effects, [Effect::SaveRoomInfoFlag(false)]);
     }
 
     #[test]
@@ -166,7 +183,7 @@ mod tests {
         let mut app = app_with(vec![room("a", topic("hello"))], None);
         press(&mut app, "gi");
         assert!(app.room_info_shown);
-        assert!(app.effects.is_empty());
+        assert_eq!(app.effects, [Effect::SaveRoomInfoFlag(true)]);
     }
 
     #[test]
@@ -227,15 +244,63 @@ mod tests {
         );
     }
 
+    fn saves(app: &App) -> Vec<bool> {
+        app.effects
+            .iter()
+            .filter_map(|e| match e {
+                Effect::SaveRoomInfoFlag(on) => Some(*on),
+                _ => None,
+            })
+            .collect()
+    }
+
     #[test]
-    fn the_flag_is_not_persisted() {
-        // Nothing but the flag changes, and no effect writes anything.
+    fn every_toggle_saves_the_new_flag_and_nothing_else_is_written() {
         let mut app = app_with(vec![room("a", topic("hello"))], Some("a"));
-        press(&mut app, "gi");
+        press(&mut app, "gigi");
+        assert_eq!(saves(&app), [true, false]);
         assert!(
             app.effects
                 .iter()
-                .all(|e| matches!(e, Effect::LoadRoomInfo { .. }))
+                .all(|e| matches!(e, Effect::SaveRoomInfoFlag(_) | Effect::LoadRoomInfo { .. }))
         );
+    }
+
+    #[test]
+    fn a_saved_on_shows_the_banner_and_asks_for_fresh_info() {
+        let mut app = app_with(vec![room("a", topic("hello"))], Some("a"));
+        crate::app::update::update(&mut app, crate::action::Action::RoomInfoFlagLoaded(true));
+        assert!(app.room_info_shown);
+        assert_eq!(app.effects, [load("a")], "nothing is saved by a load");
+        assert!(!app.room_info_touched);
+    }
+
+    #[test]
+    fn a_saved_off_or_no_file_leaves_the_banner_hidden() {
+        let mut app = app_with(vec![room("a", topic("hello"))], Some("a"));
+        crate::app::update::update(&mut app, crate::action::Action::RoomInfoFlagLoaded(false));
+        assert!(!app.room_info_shown);
+        assert!(app.effects.is_empty());
+    }
+
+    #[test]
+    fn a_saved_on_before_a_room_is_open_asks_for_nothing_yet() {
+        let mut app = app_with(vec![room("a", topic("hello"))], None);
+        crate::app::update::update(&mut app, crate::action::Action::RoomInfoFlagLoaded(true));
+        assert!(app.room_info_shown);
+        assert!(app.effects.is_empty());
+        app.open_room(RoomId("a".to_string()));
+        assert_eq!(app.effects, [load("a")]);
+    }
+
+    #[test]
+    fn a_late_answer_never_undoes_a_toggle() {
+        let mut app = app_with(vec![room("a", topic("hello"))], Some("a"));
+        press(&mut app, "gi");
+        crate::app::update::update(&mut app, crate::action::Action::RoomInfoFlagLoaded(false));
+        assert!(app.room_info_shown, "the user turned it on");
+        press(&mut app, "gi");
+        crate::app::update::update(&mut app, crate::action::Action::RoomInfoFlagLoaded(true));
+        assert!(!app.room_info_shown, "the user turned it off");
     }
 }
