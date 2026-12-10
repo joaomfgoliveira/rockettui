@@ -18,11 +18,11 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 /// kind (T-01-14).
 pub fn kind_glyph(kind: RoomKind) -> &'static str {
     match kind {
-        RoomKind::Channel => "#",
-        RoomKind::PrivateGroup => "&",
-        RoomKind::Discussion => "~",
-        RoomKind::Team => "+",
-        RoomKind::DirectMessage => "@",
+        RoomKind::Channel => "# ",
+        RoomKind::PrivateGroup => "& ",
+        RoomKind::Discussion => "~ ",
+        RoomKind::Team => "+ ",
+        RoomKind::DirectMessage => "",
     }
 }
 
@@ -62,7 +62,12 @@ fn row_item(app: &App, row: &SidebarRow, width: usize) -> ListItem<'static> {
             let Some(room) = app.rooms.iter().find(|room| room.id == *id) else {
                 return ListItem::new("");
             };
-            let indent = "  ".repeat(usize::from(*indent));
+            // Rooms under Unread and Recent (indent 0) sit one space in; those in a folder, two.
+            let indent = if *indent == 0 {
+                " ".to_string()
+            } else {
+                "  ".repeat(usize::from(*indent))
+            };
             ListItem::new(room_line(app, room, &indent, width))
         }
     }
@@ -108,13 +113,14 @@ pub fn room_line(app: &App, room: &Room, indent: &str, width: usize) -> Line<'st
         n => format!(" T({})", capped(u32::try_from(n).unwrap_or(u32::MAX))),
     };
     let lead = format!("{indent}{unread}");
-    // Every room reserves the room of the presence dot, whatever its kind and whether or not its
-    // status is known, so the kind glyphs of all rows start in one column. Only a direct message
-    // with a known status draws a dot. The dot comes from the theme's markers and the status
+    // A direct message reserves the room of the presence dot whether or not its status is known,
+    // and draws the dot only when it is. The dot comes from the theme's markers and the status
     // (hollow when offline); the server's text never reaches it. The room is as wide as the
-    // wider of the two markers, so a status change never moves the name.
+    // wider of the two markers, so a status change never moves the name. Other kinds reserve
+    // nothing: their glyph starts in the column where a DM's dot does.
     let status = presence::status_of(app, room);
-    let dot_width = app.theme.presence_width();
+    let is_dm = room.kind == RoomKind::DirectMessage;
+    let dot_width = if is_dm { app.theme.presence_width() } else { 0 };
     let fixed = lead.width()
         + dot_width
         + glyph.width()
@@ -130,7 +136,9 @@ pub fn room_line(app: &App, room: &Room, indent: &str, width: usize) -> Line<'st
         truncate_to(&name, width.saturating_sub(fixed))
     };
     let mut spans = vec![Span::styled(lead, style)];
-    spans.extend(app.theme.presence_cell(status, style));
+    if is_dm {
+        spans.extend(app.theme.presence_cell(status, style));
+    }
     spans.push(Span::styled(format!("{glyph}{name}{tag}{count}"), style));
     if !mention.is_empty() {
         spans.push(Span::styled(mention, app.theme.sidebar_mention));
@@ -276,7 +284,7 @@ mod tests {
                 mentions: 2,
             },
         );
-        assert!(row_of(&rows, "general").contains("#general (3) @2"));
+        assert!(row_of(&rows, "general").contains("# general (3) @2"));
         let rows = draw_with(
             &mut app,
             "general",
@@ -288,13 +296,13 @@ mod tests {
         );
         let row = row_of(&rows, "general");
         assert!(
-            row.contains("#general (12)") && !row.contains('@'),
+            row.contains("# general (12)") && !row.contains('@'),
             "{row:?}"
         );
         // Flagged with a zero count: unread, no number, no badge.
         let rows = draw_with(&mut app, "general", Unread::flag());
         let row = row_of(&rows, "general");
-        assert!(row.contains("*   #general") && !row.contains('(') && !row.contains('@'));
+        assert!(row.contains("# general") && !row.contains('(') && !row.contains('@'));
         let rows = draw_with(
             &mut app,
             "general",
@@ -346,7 +354,7 @@ mod tests {
         // Only threads unread: `T(2)`, nothing else.
         let rows = draw_threads(&mut app, "random", 2, 0);
         let row = row_of(&rows, "random");
-        assert!(row.contains("#random T(2)"), "{row:?}");
+        assert!(row.contains("# random T(2)"), "{row:?}");
         let rest = row.replace("T(2)", "");
         assert!(!rest.contains('(') && !rest.contains('@'), "{row:?}");
         // Count, mention badge and thread badge, in that order.
@@ -360,7 +368,7 @@ mod tests {
             mentions: 1,
         };
         let rows = draw_threads(&mut app, "general", 2, 0);
-        assert!(row_of(&rows, "general").contains("#general (3) @1 T(2)"));
+        assert!(row_of(&rows, "general").contains("# general (3) @1 T(2)"));
         // A count over 99 is `99+`; no threads, no badge.
         let rows = draw_threads(&mut app, "random", 250, 0);
         assert!(row_of(&rows, "random").contains("T(99+)"));
@@ -382,7 +390,7 @@ mod tests {
             },
         );
         let row = row_of(&rows, "general");
-        assert!(row.contains("#general (3) @1"), "{row:?}");
+        assert!(row.contains("# general (3) @1"), "{row:?}");
         assert!(!row.contains(" T"), "{row:?}");
     }
 
@@ -427,7 +435,7 @@ mod tests {
         let mut app = app_80x24();
         let rows = draw_threads(&mut app, "random", 1, 0);
         let row = row_of(&rows, "random");
-        assert!(row.contains("*   #random T(1)"), "{row:?}");
+        assert!(row.contains("# random T(1)"), "{row:?}");
         let y = rows.iter().position(|r| r.contains("random")).unwrap();
         let x = u16::try_from(rows[y].chars().position(|c| c == 'r').unwrap()).unwrap();
         let terminal = draw(&app);
@@ -489,10 +497,8 @@ mod tests {
             .position(|r| r.contains("general"))
             .expect("general row");
         let text = &rows[row];
-        let marker = text.chars().position(|c| c == '*').expect("* marker");
         let name = text.chars().position(|c| c == 'g').expect("name start");
-        assert!(text.contains("*   #general"), "{text:?}");
-        assert!(marker < name);
+        assert!(text.contains("# general"), "{text:?}");
         let buffer = terminal.backend().buffer();
         for x in name..name + "general".len() {
             let cell = &buffer[(
@@ -517,11 +523,11 @@ mod tests {
         let app = app_80x24();
         let text = screen_rows(&draw(&app)).join("\n");
         for needle in [
-            "#general",
-            "&dev-team",
-            "~design-review",
-            "+platform",
-            "@alice",
+            "# general",
+            "& dev-team",
+            "~ design-review",
+            "+ platform",
+            "alice",
             "[e2e]",
             "\u{25be} Work (1)",
             "\u{25be} People (1)",
@@ -531,11 +537,11 @@ mod tests {
         ] {
             assert!(text.contains(needle), "missing {needle:?} in\n{text}");
         }
-        assert_eq!(kind_glyph(RoomKind::Channel), "#");
-        assert_eq!(kind_glyph(RoomKind::PrivateGroup), "&");
-        assert_eq!(kind_glyph(RoomKind::Discussion), "~");
-        assert_eq!(kind_glyph(RoomKind::Team), "+");
-        assert_eq!(kind_glyph(RoomKind::DirectMessage), "@");
+        assert_eq!(kind_glyph(RoomKind::Channel), "# ");
+        assert_eq!(kind_glyph(RoomKind::PrivateGroup), "& ");
+        assert_eq!(kind_glyph(RoomKind::Discussion), "~ ");
+        assert_eq!(kind_glyph(RoomKind::Team), "+ ");
+        assert_eq!(kind_glyph(RoomKind::DirectMessage), "");
     }
 
     #[test]
@@ -591,10 +597,7 @@ mod tests {
             let mut app = app_80x24();
             set_status(&mut app, "alice", status);
             let (row, dot) = row_and_cell(&draw(&app), "alice", glyph);
-            assert!(
-                row.contains(&format!("{glyph} @alice")),
-                "{status:?}: {row}"
-            );
+            assert!(row.contains(&format!("{glyph} alice")), "{status:?}: {row}");
             let dot = dot.expect("a dot");
             assert_eq!(dot.fg, fg.unwrap_or(Color::Reset), "{status:?}");
             assert_eq!(dot.modifier.contains(Modifier::DIM), dim, "{status:?}");
@@ -606,7 +609,7 @@ mod tests {
         let app = app_80x24();
         let (unknown, dot) = row_and_cell(&draw(&app), "alice", "\u{25cf}");
         assert!(dot.is_none(), "{unknown}");
-        assert!(unknown.contains("  @alice"), "{unknown}");
+        assert!(unknown.contains("  alice"), "{unknown}");
         let mut app = app;
         set_status(&mut app, "alice", crate::data::Status::Online);
         let (known, _) = row_and_cell(&draw(&app), "alice", "\u{25cf}");
@@ -619,32 +622,38 @@ mod tests {
     }
 
     #[test]
-    fn the_kind_glyphs_of_all_rows_start_in_one_column() {
+    fn non_dm_glyphs_start_at_the_dot_column() {
         let mut app = app_80x24();
         set_status(&mut app, "alice", crate::data::Status::Online);
         let terminal = draw(&app);
-        let column = |needle: &str| {
+        let column = |needle: &str, mark: &str| {
             let (row, _) = row_and_cell(&terminal, needle, "\u{25cf}");
-            let at = row.find(needle).expect("the glyph and name");
+            let at = row.find(mark).expect("the mark");
             row[..at].chars().count()
         };
-        // The unread rows: a channel, a group and a DM with a dot.
-        assert_eq!(column("#general"), column("@alice"));
-        assert_eq!(column("&dev-team"), column("@alice"));
-        // The dot is to the left of the glyph.
-        let (row, _) = row_and_cell(&terminal, "@alice", "\u{25cf}");
-        assert!(row.find('\u{25cf}') < row.find("@alice"), "{row}");
+        // A channel and a group start in the column of a DM's dot.
+        assert_eq!(
+            column("# general", "# general"),
+            column("alice", "\u{25cf}")
+        );
+        assert_eq!(
+            column("& dev-team", "& dev-team"),
+            column("alice", "\u{25cf}")
+        );
+        // The dot is to the left of the DM's glyph.
+        let (row, _) = row_and_cell(&terminal, "alice", "\u{25cf}");
+        assert!(row.find('\u{25cf}') < row.find("alice"), "{row}");
     }
 
     #[test]
     fn a_channel_has_no_dot_whatever_the_presence_map_holds() {
         let mut app = app_80x24();
         set_status(&mut app, "alice", crate::data::Status::Online);
-        let (row, dot) = row_and_cell(&draw(&app), "#general", "\u{25cf}");
+        let (row, dot) = row_and_cell(&draw(&app), "# general", "\u{25cf}");
         assert!(dot.is_none(), "{row}");
-        assert!(row.contains("#general"), "{row}");
+        assert!(row.contains("# general"), "{row}");
         assert!(
-            row_and_cell(&draw(&app), "#general", "\u{25cb}")
+            row_and_cell(&draw(&app), "# general", "\u{25cb}")
                 .1
                 .is_none()
         );
@@ -667,7 +676,7 @@ mod tests {
         assert!(dot.is_some(), "{row}");
         assert!(row.contains('\u{2026}'), "{row}");
         assert!(row.contains("(5)"), "{row}");
-        assert!(row.contains("\u{25cf} @a"), "{row}");
+        assert!(row.contains("\u{25cf} a"), "{row}");
     }
 
     #[test]
@@ -676,11 +685,11 @@ mod tests {
         let mut app = app_with_config(config, 28, 20);
         set_status(&mut app, "alice", crate::data::Status::Away);
         let (row, dot) = row_and_cell(&draw(&app), "alice", "x");
-        assert!(row.contains("x @alice"), "{row}");
+        assert!(row.contains("x alice"), "{row}");
         assert_eq!(dot.expect("the marker").fg, Color::Yellow);
         set_status(&mut app, "alice", crate::data::Status::Offline);
         let (row, dot) = row_and_cell(&draw(&app), "alice", "o");
-        assert!(row.contains("o @alice"), "{row}");
+        assert!(row.contains("o alice"), "{row}");
         assert!(
             dot.expect("the offline marker")
                 .modifier
@@ -775,7 +784,7 @@ mod tests {
         let app = app_with_config(config, 28, 20);
         let rows = screen_rows(&draw(&app));
         let general = rows.iter().find(|r| r.contains("general")).expect("row");
-        assert!(general.contains("!!!   #general"), "{general:?}");
+        assert!(general.contains("!!! # general"), "{general:?}");
         let random = rows.iter().find(|r| r.contains("random")).expect("row");
         assert!(!random.contains('!'), "{random:?}");
         // The read room's glyph sits under the unread room's glyph: the placeholder is as wide as
@@ -788,7 +797,7 @@ mod tests {
         let text = screen_rows(&draw(&app)).join("\n");
         assert!(text.contains("cgeneral"), "{text}");
         assert!(text.contains("crandom"), "{text}");
-        assert!(text.contains("&dev-team"), "other kinds keep their glyph");
+        assert!(text.contains("& dev-team"), "other kinds keep their glyph");
 
         let config = config_from_theme(
             "[markers]\nfold_open = \"v \"\nfold_closed = \"> \"\ncursor = \"\\u00bb \"\nencrypted = \" (e2e)\"\n",

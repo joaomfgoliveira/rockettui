@@ -4,18 +4,18 @@ expression: out
 ---
 ┏ Rooms ━━━━━━━━━━━━━━━━━━━┓┌ Help (q to close) ───────────────────────────────┐
 ┃  Unread                  ┃│```rust                      let x = 1;           │
-┃> *   #general            ┃│let x = 1;                                        │
-┃  *   &dev-team           ┃│```                                               │
-┃  *   @alice              ┃│| Item | Qty |               ┌───────┬─────┐      │
+┃>  # general              ┃│let x = 1;                                        │
+┃   & dev-team             ┃│```                                               │
+┃     alice                ┃│| Item | Qty |               ┌───────┬─────┐      │
 ┃  Folders                 ┃│|:-----|----:|               │ Item  │ Qty │      │
 ┃  ▾ Work (1)              ┃│| apple | 3 |                ├───────┼─────┤      │
-┃        ~design-review    ┃│                             │ apple │   3 │      │
-┃        +platform         ┃│                             └───────┴─────┘      │
+┃    ~ design-review       ┃│                             │ apple │   3 │      │
+┃    + platform            ┃│                             └───────┴─────┘      │
 ┃  ▾ People (1)            ┃│                                                  │
 ┃  Recent                  ┃│Commands                                          │
-┃      #random             ┃│:q :quit           quit (warns once if messages ar│
-┃      &secrets [e2e]      ┃│:q! :quit!         quit at once                   │
-┃      #quiet              ┃│:reconnect :retry  reload rooms and restart the li│
+┃   # random               ┃│:q :quit           quit (warns once if messages ar│
+┃   & secrets [e2e]        ┃│:q! :quit!         quit at once                   │
+┃   # quiet                ┃│:reconnect :retry  reload rooms and restart the li│
 ┃                          ┃│:reload            reload the open room's newest m│
 ┃                          ┃│:search            search the open room on the ser│
 ┃                          ┃│:help              show this help                 │

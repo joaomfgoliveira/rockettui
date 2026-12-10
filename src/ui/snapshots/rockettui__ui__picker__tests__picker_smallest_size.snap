@@ -4,8 +4,8 @@ expression: out
 ---
 ┌ Rooms ───────────────────┐┌ React ───┐
 │  Unread                  ││press / t…│
-│> *   #general            ││💬  😀  🐻   │
-│  *   &dev-team           ││On this m…│
-│  *   @alice              ││[👍 ]🎉  ·· │
+│>  # general              ││💬  😀  🐻   │
+│   & dev-team             ││On this m…│
+│     alice                ││[👍 ]🎉  ·· │
 └──────────────────────────┘└──────────┘
  NORMAL  general

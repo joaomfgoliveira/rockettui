@@ -4,12 +4,12 @@ expression: "render_to_string(&app, 40, 12)"
 ---
 ┌ Rooms ───────────────────┐┏ general ━┓
 │  Unread                  │┃── 1970-01┃
-│> *   #general            │┃00:01   ol┃
-│  *   &dev-team           │┃00:01   my┃
-│  *   @alice              │┃00:01   ne┃
+│>  # general              │┃00:01   ol┃
+│   & dev-team             │┃00:01   my┃
+│     alice                │┃00:01   ne┃
 │  Folders                 │┃          ┃
 │  ▾ Work (1)              │┗━━━━━━━━━━┛
-│        ~design-review    │┌ Input ───┐
-│        +platform         ││press i to│
+│    ~ design-review       │┌ Input ───┐
+│    + platform            ││press i to│
 └──────────────────────────┘└──────────┘
  NORMAL  Delete this message? y = yes, a

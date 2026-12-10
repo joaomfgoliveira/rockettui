@@ -247,7 +247,7 @@ mod tests {
             open_dots.iter().all(|(_, _, fg)| *fg == Color::Red),
             "{out}"
         );
-        assert!(out.contains("\u{25cf} @alice"), "{out}");
+        assert!(out.contains("\u{25cf} alice"), "{out}");
         insta::assert_snapshot!(out);
     }
 

@@ -4,8 +4,8 @@ expression: out
 ---
 ┌ Rooms ───────────────────┐┌ Emoji ───┐
 │  Unread                  ││:         │
-│> *   #general            │└──────────┘
-│  *   &dev-team           │┏ Input ━━━┓
-│  *   @alice              │┃:         ┃
+│>  # general              │└──────────┘
+│   & dev-team             │┏ Input ━━━┓
+│     alice                │┃:         ┃
 └──────────────────────────┘┗━━━━━━━━━━┛
  INSERT  -

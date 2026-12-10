@@ -4,7 +4,7 @@ expression: "bar_rows(&app, (40, 8))"
 ---
 ┌ Rooms ───────────────────┐┏ Input ━━━┓
 │  Unread                  │┃[Image #1]┃
-│> *   #general            │┃ and      ┃
-│  *   &dev-team           │┃[Image #2]┃
-│  *   @alice              │┃          ┃
+│>  # general              │┃ and      ┃
+│   & dev-team             │┃[Image #2]┃
+│     alice                │┃          ┃
 └──────────────────────────┘┗━━━━━━━━━━┛

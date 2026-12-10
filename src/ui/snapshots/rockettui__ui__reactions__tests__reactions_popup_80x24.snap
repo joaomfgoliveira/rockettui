@@ -4,18 +4,18 @@ expression: out
 ---
 ┌ Rooms ───────────────────┐┏ general ━━━━━━━━━━━━━━━━ Threads (gT) unread (0) ┓
 │  Unread                  │┃? alice   deploy finished                         ┃
-│> *   #general            │┃          👍  3  🎉  1  🦜  2  :rt_unknown: 1        ┃
-│  *   &dev-team           │┃                                                  ┃
-│  *   @alice              │┃                                                  ┃
+│>  # general              │┃          👍  3  🎉  1  🦜  2  :rt_unknown: 1        ┃
+│   & dev-team             │┃                                                  ┃
+│     alice                │┃                                                  ┃
 │  Folders                 │┃                                                  ┃
 │  ▾ Work (1)              │┃                                                  ┃
-│        ~design-review    │┃                                                  ┃
-│        +platform         │┃                                                  ┃
+│    ~ design-review       │┃                                                  ┃
+│    + platform            │┃                                                  ┃
 │  ▾ People (1)            │┃                                                  ┃
 │  Recent                  │┃                                                  ┃
-│      #random             │┃                                                  ┃
-│      &secrets [e2e]      │┃                                                  ┃
-│      #quiet              │┃                                                  ┃
+│   # random               │┃                                                  ┃
+│   & secrets [e2e]        │┃                                                  ┃
+│   # quiet                │┃                                                  ┃
 │                          │┃                                                  ┃
 │                          │┃                                                  ┃
 │                          │┌ Reactions ───────────────────────────────────────┐
