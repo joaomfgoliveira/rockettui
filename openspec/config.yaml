@@ -14,7 +14,7 @@ context: |
   - Architecture is Elm/TEA: one App state, one Action enum, one channel, one
     reducer. Keymap action names and theme element names are user-facing
     vocabulary; renaming them is a breaking change.
-  - Out of scope: E2EE rooms, general file attachments (only images pasted from the clipboard are sent), calls, admin features, mouse-first UX.
+  - Out of scope: E2EE rooms, calls, admin features, mouse-first UX. Files are sent from disk through the file picker and pasted clipboard images; drag-and-drop is not supported.
   - Legacy GSD planning history is frozen in .planning/; do not extend it.
 
 # Per-artifact rules (optional)

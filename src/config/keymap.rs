@@ -1044,6 +1044,49 @@ mod tests {
     }
 
     #[test]
+    fn attach_file_default_rebind_unbind() {
+        let is = |keymap: &Keymap, mode: Mode, keys: &str, want: Action| {
+            matches!(
+                keymap.lookup(mode, &parse_keys(keys).unwrap()),
+                Lookup::Exact(a) if *a == want
+            )
+        };
+        for preset in [KeymapPreset::Vim, KeymapPreset::VimExtras] {
+            let keymap = build(preset, None, &mut Vec::new());
+            assert!(
+                is(&keymap, Mode::Insert, "<C-o>", Action::AttachFile),
+                "{preset:?}"
+            );
+        }
+        let src = "[insert]\n\"<C-f>\" = \"attach_file\"\n";
+        assert!(errors(src).is_empty(), "{:?}", problems(src));
+        let keymap = built(src);
+        assert!(is(&keymap, Mode::Insert, "<C-f>", Action::AttachFile));
+        assert!(is(&keymap, Mode::Insert, "<C-o>", Action::AttachFile));
+        let keymap = built("[insert]\n\"<C-o>\" = \"none\"\n");
+        assert!(!is(&keymap, Mode::Insert, "<C-o>", Action::AttachFile));
+        assert_eq!(
+            crate::input::actions::name_of(&Action::AttachFile),
+            Some("attach_file")
+        );
+    }
+
+    #[test]
+    fn no_default_key_is_bound_twice_in_one_mode() {
+        for preset in [KeymapPreset::Vim, KeymapPreset::VimExtras] {
+            let rows = preset_rows(preset);
+            for (i, (mode, keys, _)) in rows.iter().enumerate() {
+                for (other_mode, other_keys, _) in &rows[i + 1..] {
+                    assert!(
+                        !(mode == other_mode && keys == other_keys),
+                        "{preset:?}: {mode:?} {keys} is bound twice"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn quote_actions_default_rebind_unbind() {
         let is = |keymap: &Keymap, mode: Mode, keys: &str, want: Action| {
             matches!(

@@ -5,7 +5,7 @@
 //! the draft. Every status line is one fixed string; nothing that was on the clipboard is in one.
 
 use crate::action::Action;
-use crate::app::input_buf::ImageRefused;
+use crate::app::input_buf::ChipRefused;
 use crate::app::{App, Focus, Mode, StatusMsg};
 use crate::clipboard::{Clip, ClipboardError, ClipboardImage, MAX_IMAGE_BYTES};
 use crate::effect::Effect;
@@ -61,13 +61,13 @@ fn add_image(app: &mut App, image: ClipboardImage) {
             app.settle_input();
             info(app, &format!("Added [Image #{n}]"));
         }
-        Err(ImageRefused::TooMany) => {
+        Err(ChipRefused::TooMany) => {
             app.status_msg = Some(StatusMsg::Error(format!(
                 "At most {} images in a message",
                 crate::app::input_buf::MAX_CHIPS
             )));
         }
-        Err(ImageRefused::Full) => {
+        Err(ChipRefused::Full) => {
             app.status_msg = Some(StatusMsg::Error("The draft is full".to_string()));
         }
     }
@@ -185,7 +185,7 @@ mod tests {
         app.focus = Focus::Input;
         press(&mut app, "p");
         read(&mut app, Ok(Clip::Image(png(8))));
-        assert_eq!(app.input.images().len(), 1);
+        assert_eq!(app.input.attachments().len(), 1);
         assert_eq!(app.mode, Mode::Normal);
     }
 
@@ -195,7 +195,7 @@ mod tests {
         press(&mut app, "i");
         read(&mut app, Ok(Clip::Text("a\nb".to_string())));
         assert_eq!(app.input.text(), "a\nb");
-        assert!(app.input.images().is_empty());
+        assert!(app.input.attachments().is_empty());
     }
 
     #[test]
@@ -244,7 +244,7 @@ mod tests {
         for _ in 0..6 {
             read(&mut app, Ok(Clip::Image(png(4))));
         }
-        assert_eq!(app.input.images().len(), 5);
+        assert_eq!(app.input.attachments().len(), 5);
         assert!(status(&app).contains("At most 5"));
     }
 
@@ -260,10 +260,13 @@ mod tests {
             .find(|id| *id != general())
             .expect("another room");
         app.open_room(other);
-        assert!(app.input.images().is_empty());
-        assert_eq!(app.drafts[&DraftKey::room(general())].images().len(), 1);
+        assert!(app.input.attachments().is_empty());
+        assert_eq!(
+            app.drafts[&DraftKey::room(general())].attachments().len(),
+            1
+        );
         app.open_room(general());
-        assert_eq!(app.input.images().len(), 1);
+        assert_eq!(app.input.attachments().len(), 1);
     }
 
     #[test]
@@ -272,7 +275,7 @@ mod tests {
         press(&mut app, "i");
         app.editing = Some(crate::app::edit::Editing::for_test(general()));
         read(&mut app, Ok(Clip::Image(png(4))));
-        assert!(app.input.images().is_empty());
+        assert!(app.input.attachments().is_empty());
         assert!(status(&app).contains("edited message"));
     }
 }

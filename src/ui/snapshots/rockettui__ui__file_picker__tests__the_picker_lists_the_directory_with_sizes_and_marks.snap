@@ -1,0 +1,27 @@
+---
+source: src/ui/file_picker.rs
+expression: out
+---
+┌ Rooms ───────────────────┐┌ Messages ────────────────────────────────────────┐
+│  Unread ┌ Attach files ────────────────────────────────────────────┐         │
+│>  # gene│ ~ [1 marked]                                             │         │
+│   & dev-│ press / to filter                                        │         │
+│     alic│   Documents/                                             │         │
+│  Folders│   notes.txt                                          5 B │         │
+│  ▾ Work │ * photo.png                                      3.0 MiB │         │
+│    ~ des│   report.pdf                                     2.1 KiB │         │
+│    + pla│                                                          │         │
+│  ▾ Peopl│                                                          │         │
+│  Recent │                                                          │         │
+│   # rand│                                                          │         │
+│   & secr│                                                          │         │
+│   # quie│                                                          │         │
+│         └──────────────────── hjkl  Space mark  / filter  o dialog ┘         │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          ││                                                  │
+│                          │└──────────────────────────────────────────────────┘
+│                          │┏ Input ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+│                          │┃                                                  ┃
+└──────────────────────────┘┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ INSERT  -

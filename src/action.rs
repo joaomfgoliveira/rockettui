@@ -153,6 +153,9 @@ pub enum Action {
     /// Jump to the previous match, toward newer messages (`N`).
     SearchPrev,
     ExecuteCommand,
+    /// Insert mode (`<C-o>`): open the file picker to attach files from disk to the draft
+    /// (`file-attach`).
+    AttachFile,
     Quit,
     /// A `:` command line bound in keymap.toml as `cmd:<command>`; produced only by the keymap.
     /// The text is user configuration, so `Debug` never prints it (T-02-12).
@@ -429,6 +432,9 @@ pub enum Action {
     /// The program of a link was started (`Ok`), could not be, or failed at once
     /// (`Effect::OpenUrl`).
     LinkOpened(Result<(), crate::effect::OpenError>),
+    /// What the system's file chooser answered (`Effect::ChooseFiles`): the paths picked (none
+    /// when cancelled), or why there was no answer. `Debug` prints a count, never a path.
+    FilesChosen(Result<Vec<std::path::PathBuf>, crate::attach::ChooseError>),
     /// The realtime connection is live (logged in and subscribed). Produced only by the realtime
     /// task. The reducer decides from `App.rt_seen_live` whether it is a reconnect.
     RtConnected,
@@ -585,6 +591,7 @@ impl std::fmt::Debug for Action {
             Action::SearchNext => write!(f, "SearchNext"),
             Action::SearchPrev => write!(f, "SearchPrev"),
             Action::ExecuteCommand => write!(f, "ExecuteCommand"),
+            Action::AttachFile => write!(f, "AttachFile"),
             Action::Quit => write!(f, "Quit"),
             Action::RunCommand(_) => write!(f, "RunCommand(..)"),
             Action::Key(_) => write!(f, "Key(..)"),
@@ -740,6 +747,8 @@ impl std::fmt::Debug for Action {
             }
             Action::AttachmentOpened(result) => write!(f, "AttachmentOpened({result:?})"),
             Action::LinkOpened(result) => write!(f, "LinkOpened({result:?})"),
+            Action::FilesChosen(Ok(paths)) => write!(f, "FilesChosen(<{}> paths)", paths.len()),
+            Action::FilesChosen(Err(why)) => write!(f, "FilesChosen({why:?})"),
             Action::VideoPosterReady { video, decoded } => {
                 write!(f, "VideoPosterReady({video:?}, {decoded:?})")
             }

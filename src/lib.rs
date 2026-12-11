@@ -4,6 +4,7 @@
 pub mod action;
 pub mod api;
 pub mod app;
+pub mod attach;
 pub mod clipboard;
 pub mod config;
 pub mod data;
@@ -128,6 +129,10 @@ pub async fn run(
     app.graphics = graphics;
     // One prefix per process, so a restarted client never reuses a message id (D-07).
     app.id_prefix = session_id_prefix();
+    // Where `~` and the file picker start: read once here, so the reducer never reads the
+    // environment.
+    app.attach.home = attach::home_dir(std::env::var_os("HOME"));
+    app.attach.start_dir = std::env::current_dir().ok();
     app.conn = ConnState::Connecting;
     app.effects.push(Effect::LoadRooms);
     // The own username, once per connection (D-17); `:reconnect` asks again, a send never does.
