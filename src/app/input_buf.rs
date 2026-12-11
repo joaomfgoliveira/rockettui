@@ -10,6 +10,7 @@
 //! cursor is never next to a hidden delimiter, so a motion never steps over one unseen, and the
 //! wrapping, the cursor column and the scroll all follow from the widths with no other code path.
 use crate::app::emoji::{EmojiView, Graphics, Look};
+use crate::attach::{Attachment, FileRef};
 use crate::clipboard::ClipboardImage;
 use crate::ui::emoji::{Found, custom_cells, lookup_found, shortcode_spans};
 use crate::ui::sanitize::{CHIP_FIRST, CHIP_LAST, sanitize, sanitize_line};
@@ -39,21 +40,39 @@ pub fn chip_number(c: char) -> Option<u32> {
     (code > CHIP_FIRST && code <= CHIP_LAST).then(|| code - CHIP_FIRST)
 }
 
-/// What a chip shows in the bar.
+/// What an image chip shows in the bar.
 pub fn chip_label(n: u32) -> String {
     format!("[Image #{n}]")
 }
 
-/// The draft broken into what is sent: the caption (the text with the chips taken out) and the
-/// images in the order of their chips.
-pub struct DraftParts {
-    pub text: String,
-    pub images: Vec<ClipboardImage>,
+/// The most characters of a file's name a chip shows.
+const CHIP_NAME_CHARS: usize = 40;
+
+/// What a file chip shows in the bar: the name (cut when long) and the size.
+fn file_label(file: &FileRef) -> String {
+    let name = file.name();
+    let shown = if name.chars().count() > CHIP_NAME_CHARS {
+        let cut: String = name.chars().take(CHIP_NAME_CHARS - 1).collect();
+        format!("{cut}\u{2026}")
+    } else {
+        name.to_string()
+    };
+    format!(
+        "[File: {shown} {}]",
+        crate::attach::format_size(file.size())
+    )
 }
 
-/// Why an image could not be put in the draft.
+/// The draft broken into what is sent: the caption (the text with the chips taken out) and the
+/// attachments in the order of their chips.
+pub struct DraftParts {
+    pub text: String,
+    pub attachments: Vec<Attachment>,
+}
+
+/// Why a chip could not be put in the draft.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ImageRefused {
+pub enum ChipRefused {
     /// The draft already holds `MAX_CHIPS` chips (or has used every number).
     TooMany,
     /// The draft is at its size cap.
@@ -71,9 +90,9 @@ pub struct InputBuffer {
     /// The message this draft quotes, if any. It lives with the draft, so every switch that moves
     /// the text (another room, a thread, closing a pane) moves the quote with it.
     quote: Option<PendingQuote>,
-    /// The images of the chips in the text, by chip number. Held in memory only, and dropped with
+    /// What the chips in the text hold, by chip number. Held in memory only, and dropped with
     /// the chip they belong to.
-    images: Vec<(u32, ClipboardImage)>,
+    attachments: Vec<(u32, Attachment)>,
     /// The number the next chip gets; only goes up, so a deleted chip's number is not reused.
     next_image: u32,
 }
@@ -314,7 +333,7 @@ impl InputBuffer {
             col: 0,
             top: 0,
             quote: None,
-            images: Vec::new(),
+            attachments: Vec::new(),
             next_image: 1,
         }
     }
@@ -344,65 +363,81 @@ impl InputBuffer {
         self.quote.take()
     }
 
-    /// The images of the draft, with their chip numbers, for the tests and the quit check.
-    pub fn images(&self) -> &[(u32, ClipboardImage)] {
-        &self.images
+    /// What the chips of the draft hold, with their chip numbers, for the tests and the quit
+    /// check.
+    pub fn attachments(&self) -> &[(u32, Attachment)] {
+        &self.attachments
     }
 
     /// Put `image` in the draft as a chip at the cursor and return its number. The numbers start
     /// at 1 and are not reused after a chip is deleted.
-    pub fn insert_image(&mut self, image: ClipboardImage) -> Result<u32, ImageRefused> {
-        self.prune_images();
+    pub fn insert_image(&mut self, image: ClipboardImage) -> Result<u32, ChipRefused> {
+        self.insert_attachment(Attachment::Image(image))
+    }
+
+    /// Put `file` in the draft as a chip at the cursor and return its number.
+    pub fn insert_file(&mut self, file: FileRef) -> Result<u32, ChipRefused> {
+        self.insert_attachment(Attachment::File(file))
+    }
+
+    /// How many more chips the draft takes.
+    pub fn chip_room(&mut self) -> usize {
+        self.prune_attachments();
+        MAX_CHIPS.saturating_sub(self.attachments.len())
+    }
+
+    fn insert_attachment(&mut self, attachment: Attachment) -> Result<u32, ChipRefused> {
+        self.prune_attachments();
         let n = self.next_image;
-        let Some(c) = chip_char(n).filter(|_| self.images.len() < MAX_CHIPS) else {
-            return Err(ImageRefused::TooMany);
+        let Some(c) = chip_char(n).filter(|_| self.attachments.len() < MAX_CHIPS) else {
+            return Err(ChipRefused::TooMany);
         };
         if self.byte_len() + c.len_utf8() > MAX_INPUT_BYTES {
-            return Err(ImageRefused::Full);
+            return Err(ChipRefused::Full);
         }
         self.lines[self.row].insert(self.col, c);
         self.col += c.len_utf8();
-        self.images.push((n, image));
+        self.attachments.push((n, attachment));
         self.next_image += 1;
         Ok(n)
     }
 
-    /// Drop the images whose chip is no longer in the text.
-    fn prune_images(&mut self) {
-        if self.images.is_empty() {
+    /// Drop what the chips hold when the chip is no longer in the text.
+    fn prune_attachments(&mut self) {
+        if self.attachments.is_empty() {
             return;
         }
         let lines = &self.lines;
-        self.images.retain(|(n, _)| {
+        self.attachments.retain(|(n, _)| {
             chip_char(*n).is_some_and(|c| lines.iter().any(|line| line.contains(c)))
         });
     }
 
-    /// The whole draft broken into the caption and the images, leaving an empty buffer. The chips
-    /// are taken out of the caption, and a caption that had chips is trimmed, since what was
-    /// around them was spacing.
+    /// The whole draft broken into the caption and the attachments, leaving an empty buffer. The
+    /// chips are taken out of the caption, and a caption that had chips is trimmed, since what
+    /// was around them was spacing.
     pub fn take_parts(&mut self) -> DraftParts {
-        self.prune_images();
+        self.prune_attachments();
         let text = self.text();
-        let mut images = Vec::new();
+        let mut attachments = Vec::new();
         let mut caption = String::with_capacity(text.len());
         for c in text.chars() {
             match chip_number(c) {
                 Some(n) => {
-                    if let Some((_, image)) = self.images.iter().find(|(i, _)| *i == n) {
-                        images.push(image.clone());
+                    if let Some((_, held)) = self.attachments.iter().find(|(i, _)| *i == n) {
+                        attachments.push(held.clone());
                     }
                 }
                 None => caption.push(c),
             }
         }
-        if !images.is_empty() {
+        if !attachments.is_empty() {
             caption = caption.trim().to_string();
         }
         *self = InputBuffer::new();
         DraftParts {
             text: caption,
-            images,
+            attachments,
         }
     }
 
@@ -471,14 +506,34 @@ impl InputBuffer {
         let line = &self.lines[row];
         let in_fence = self.fence_roles()[row] != crate::ui::blocks::Role::None;
         let (_, hidden) = self.markdown_of(row, in_fence);
-        if !line.contains(':') {
-            return units_of(line, false, view, &hidden);
+        let ticks: usize = if line.contains(':') {
+            self.lines[..row]
+                .iter()
+                .map(|l| l.matches('`').count())
+                .sum()
+        } else {
+            0
+        };
+        let mut units = units_of(line, ticks % 2 == 1, view, &hidden);
+        self.size_chips(&mut units);
+        units
+    }
+
+    /// The label a chip shows: its own for a file, `[Image #N]` otherwise.
+    fn label_of(&self, n: u32) -> String {
+        match self.attachments.iter().find(|(i, _)| *i == n) {
+            Some((_, Attachment::File(file))) => file_label(file),
+            _ => chip_label(n),
         }
-        let ticks: usize = self.lines[..row]
-            .iter()
-            .map(|l| l.matches('`').count())
-            .sum();
-        units_of(line, ticks % 2 == 1, view, &hidden)
+    }
+
+    /// Give the chips among `units` the width of their label.
+    fn size_chips(&self, units: &mut [Unit]) {
+        for unit in units.iter_mut() {
+            if let Some(n) = unit.chip {
+                unit.width = display_width(&self.label_of(n));
+            }
+        }
     }
 
     /// The units of every line.
@@ -495,7 +550,8 @@ impl InputBuffer {
                 let line = &self.lines[r];
                 let (parsed, hidden) =
                     self.markdown_of(r, roles[r] != crate::ui::blocks::Role::None);
-                let units = units_of(line, in_code, view, &hidden);
+                let mut units = units_of(line, in_code, view, &hidden);
+                self.size_chips(&mut units);
                 in_code ^= line.matches('`').count() % 2 == 1;
                 (units, parsed)
             })
@@ -832,7 +888,7 @@ impl InputBuffer {
                             row.push(crate::ui::mention::start_marker(
                                 crate::ui::mention::Kind::Group,
                             ));
-                            row.push_str(&chip_label(n));
+                            row.push_str(&self.label_of(n));
                             row.push(crate::ui::mention::END);
                         }
                         (None, None) => row.push_str(&sanitize_line(&line[u.start..u.end])),
@@ -920,7 +976,7 @@ impl InputBuffer {
     /// Store the effective view top, so scrolling stays put between keys, and put the cursor on a
     /// unit edge (a custom emoji's image may have arrived under it).
     pub fn settle(&mut self, width: u16, height: u16, view: &EmojiView) {
-        self.prune_images();
+        self.prune_attachments();
         self.snap(view);
         self.top = self.view_top(width, height, view);
     }
@@ -1730,7 +1786,7 @@ mod tests {
         let chips: Vec<u32> = b.text().chars().filter_map(chip_number).collect();
         assert_eq!(chips, [1, 2]);
         assert!(b.text().starts_with('a') && b.text().ends_with('b'));
-        assert_eq!(b.images().len(), 2);
+        assert_eq!(b.attachments().len(), 2);
     }
 
     #[test]
@@ -1750,7 +1806,7 @@ mod tests {
         b.backspace(&nv());
         assert_eq!(b.text(), "a");
         b.settle(40, 3, &nv());
-        assert!(b.images().is_empty());
+        assert!(b.attachments().is_empty());
         let mut b = buf("a");
         b.insert_image(image(1)).unwrap();
         b.left(&nv());
@@ -1788,7 +1844,7 @@ mod tests {
         for i in 0..MAX_CHIPS {
             assert!(b.insert_image(image(i as u8)).is_ok());
         }
-        assert_eq!(b.insert_image(image(9)), Err(ImageRefused::TooMany));
+        assert_eq!(b.insert_image(image(9)), Err(ChipRefused::TooMany));
         b.backspace(&nv());
         assert!(
             b.insert_image(image(9)).is_ok(),
@@ -1805,7 +1861,7 @@ mod tests {
         assert_eq!(b.text(), "[Image #1]");
         let parts = b.take_parts();
         assert_eq!(parts.text, "[Image #1]");
-        assert!(parts.images.is_empty());
+        assert!(parts.attachments.is_empty());
     }
 
     #[test]
@@ -1816,11 +1872,115 @@ mod tests {
         b.insert_image(image(2)).unwrap();
         let parts = b.take_parts();
         assert_eq!(parts.text, "look  and");
-        assert_eq!(parts.images.len(), 2);
-        assert_eq!(&*parts.images[0].bytes, &[1u8; 4]);
-        assert_eq!(&*parts.images[1].bytes, &[2u8; 4]);
-        assert!(b.is_empty() && b.images().is_empty());
+        assert_eq!(parts.attachments.len(), 2);
+        assert_eq!(parts.attachments[0], Attachment::Image(image(1)));
+        assert_eq!(parts.attachments[1], Attachment::Image(image(2)));
+        assert!(b.is_empty() && b.attachments().is_empty());
         assert_eq!(b.insert_image(image(3)), Ok(1), "numbering restarts");
+    }
+
+    // ---- file chips (file-attach) ----
+
+    fn file(dir_tag: &str, name: &str, bytes: &[u8]) -> FileRef {
+        let dir = std::env::temp_dir().join(format!(
+            "rockettui-test-chip-{dir_tag}-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        crate::attach::resolve(path.to_str().unwrap(), None).unwrap()
+    }
+
+    fn rows_clean(b: &InputBuffer, width: u16) -> String {
+        let rows = b.drawn_rows(width, &nv(), None);
+        crate::ui::markdown::strip(&rows[0], &mut Default::default()).0
+    }
+
+    #[test]
+    fn a_file_chip_shows_its_name_and_size_and_is_that_wide() {
+        let mut b = buf("see ");
+        b.insert_file(file("label", "report.pdf", &[7; 2150]))
+            .unwrap();
+        assert_eq!(rows_clean(&b, 60), "see [File: report.pdf 2.1 KiB]");
+        assert_eq!(b.cursor_visual(60, &nv()).0, 4 + 26);
+    }
+
+    #[test]
+    fn a_long_file_name_is_cut_in_the_chip() {
+        let mut b = InputBuffer::new();
+        let name = format!("{}.txt", "n".repeat(100));
+        b.insert_file(file("long", &name, b"x")).unwrap();
+        let clean = rows_clean(&b, 80);
+        assert!(
+            clean.starts_with("[File: ") && clean.contains('\u{2026}'),
+            "{clean}"
+        );
+        assert!(UnicodeWidthStr::width(clean.as_str()) < 60, "{clean}");
+    }
+
+    #[test]
+    fn file_and_image_chips_share_the_numbers_and_come_out_in_order() {
+        let mut b = buf("x ");
+        assert_eq!(b.insert_file(file("order", "a.txt", b"a")), Ok(1));
+        assert_eq!(b.insert_image(image(2)), Ok(2));
+        assert_eq!(b.insert_file(file("order", "b.txt", b"b")), Ok(3));
+        let parts = b.take_parts();
+        assert_eq!(parts.text, "x");
+        let kinds: Vec<&str> = parts
+            .attachments
+            .iter()
+            .map(|a| match a {
+                Attachment::File(f) => f.name(),
+                Attachment::Image(_) => "image",
+            })
+            .collect();
+        assert_eq!(kinds, ["a.txt", "image", "b.txt"]);
+    }
+
+    #[test]
+    fn one_delete_takes_a_whole_file_chip_and_the_cursor_steps_over_it() {
+        let mut b = buf("a");
+        b.insert_file(file("delete", "a.txt", b"a")).unwrap();
+        b.left(&nv());
+        assert_eq!(
+            b.cursor_visual(60, &nv()).0,
+            1,
+            "stepped back over the chip"
+        );
+        b.right(&nv());
+        b.backspace(&nv());
+        assert_eq!(b.text(), "a");
+        b.settle(60, 3, &nv());
+        assert!(b.attachments().is_empty());
+    }
+
+    #[test]
+    fn chips_of_both_kinds_count_against_the_limit_and_a_delete_makes_room() {
+        let mut b = InputBuffer::new();
+        assert_eq!(b.chip_room(), MAX_CHIPS);
+        for i in 0..MAX_CHIPS {
+            let f = file("limit", &format!("f{i}.txt"), b"x");
+            b.insert_file(f).unwrap();
+        }
+        assert_eq!(b.chip_room(), 0);
+        assert_eq!(b.insert_image(image(9)), Err(ChipRefused::TooMany));
+        assert_eq!(
+            b.insert_file(file("limit", "z.txt", b"x")),
+            Err(ChipRefused::TooMany)
+        );
+        b.backspace(&nv());
+        assert_eq!(b.chip_room(), 1);
+    }
+
+    #[test]
+    fn a_typed_file_lookalike_is_plain_text_and_debug_hides_the_path() {
+        let mut b = InputBuffer::new();
+        b.insert_str("[File: a.txt 1 B]");
+        assert!(b.take_parts().attachments.is_empty());
+        let held = Attachment::File(file("SECRETDIR", "SECRETNAME.txt", b"x"));
+        let shown = format!("{held:?}");
+        assert!(!shown.contains("SECRET"), "{shown}");
     }
 
     #[test]

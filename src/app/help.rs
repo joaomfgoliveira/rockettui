@@ -172,6 +172,10 @@ pub const DESCRIPTIONS: &[(&str, &str)] = &[
         "paste an image from the clipboard into the message, or its text",
     ),
     (
+        "attach_file",
+        "pick files from disk to attach to the message",
+    ),
+    (
         "toggle_reply_to_channel",
         "also show the thread reply in the channel",
     ),

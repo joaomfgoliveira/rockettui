@@ -4,6 +4,7 @@
 //! `Action`s from a data source (the D-13 seam).
 
 pub mod app_actions;
+pub mod attach;
 pub mod attachments;
 pub mod channels;
 pub mod clipboard;
@@ -12,6 +13,7 @@ pub mod context;
 pub mod edit;
 pub mod emoji;
 pub mod emoji_recents;
+pub mod file_picker;
 pub mod follow;
 pub mod help;
 pub mod history;
@@ -206,6 +208,9 @@ pub struct App {
     /// The image of each pending upload row, by the row's client id. Only while the row is unsent:
     /// `send::forget_uploads` drops the rest. In memory only; its `Debug` prints sizes.
     pub uploads: HashMap<String, send::PendingUpload>,
+    /// Where files are attached from: the home directory for `~`, the file picker's place and
+    /// the picker itself (`file-attach`). In memory only.
+    pub attach: attach::AttachState,
     /// The client id of a send whose row was confirmed `Sent` by an incoming server copy (a
     /// realtime echo or a history page, D-21) while its POST had not answered yet. The entry keeps
     /// that room's single in-flight slot occupied until the request's own `MessageSent` or
@@ -385,6 +390,7 @@ impl App {
             input_target: InputTarget::Room,
             outbox: Vec::new(),
             uploads: HashMap::new(),
+            attach: attach::AttachState::default(),
             awaiting_answer: HashMap::new(),
             local_seq: 0,
             id_prefix: "local-".to_string(),

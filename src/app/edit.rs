@@ -44,6 +44,21 @@ pub struct Editing {
 
 #[cfg(test)]
 impl Editing {
+    /// An edit in progress, for the tests of what an edit refuses.
+    pub fn test_stub() -> Self {
+        Editing {
+            room: RoomId("general".to_string()),
+            id: "m1".to_string(),
+            original: String::new(),
+            quote_link: None,
+            stash: InputBuffer::new(),
+            in_flight: false,
+        }
+    }
+}
+
+#[cfg(test)]
+impl Editing {
     /// An edit of message `m` of `room`, for the tests of other modules.
     pub(crate) fn for_test(room: RoomId) -> Self {
         Editing {

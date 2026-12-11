@@ -28,6 +28,48 @@ impl std::fmt::Debug for SendText {
     }
 }
 
+/// The name an uploaded file goes out under. A file's name is the user's own text, so its `Debug`
+/// prints only the byte length, and the derived `Debug` of `Effect` never prints it.
+#[derive(Clone, PartialEq)]
+pub struct UploadName(String);
+
+impl UploadName {
+    pub fn new(name: String) -> Self {
+        UploadName(name)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for UploadName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "UploadName(<{}> bytes)", self.0.len())
+    }
+}
+
+/// A directory on its way to the system's file chooser. It is the user's own path, so its `Debug`
+/// prints only a length, and the derived `Debug` of `Effect` never prints it.
+#[derive(Clone, PartialEq)]
+pub struct FolderPath(std::path::PathBuf);
+
+impl FolderPath {
+    pub fn new(path: std::path::PathBuf) -> Self {
+        FolderPath(path)
+    }
+
+    pub fn as_path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for FolderPath {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "FolderPath(<{}> bytes)", self.0.as_os_str().len())
+    }
+}
+
 /// A link's url on its way to the user's program. Message text like any other: its `Debug` prints only
 /// a byte length, so the derived `Debug` of `Effect` never prints a url.
 #[derive(Clone, PartialEq)]
@@ -286,19 +328,21 @@ pub enum Effect {
         /// A thread reply that is also shown in the channel.
         tshow: bool,
     },
-    /// Send one image as an upload: `POST rooms.media` then `POST rooms.mediaConfirm` (see
-    /// `Client::upload_image`), with `text` as the message. Like `SendMessage` it is one send of
+    /// Send one image or file as an upload: `POST rooms.media` then `POST rooms.mediaConfirm` (see
+    /// `Client::upload_file`), with `text` as the message. Like `SendMessage` it is one send of
     /// the room's queue and answers `Action::MessageSent` or `Action::SendFailed`, addressed by
     /// `room` and `id`; unlike it, the server picks the id of the stored message, so there is no
-    /// reconcile step. `Debug` prints the size of the image, never the bytes.
-    UploadImage {
+    /// reconcile step. A file on disk is read here, when the upload starts, and an unusable one
+    /// answers `SendFailed` with `ApiError::LocalFile` and no request. `Debug` prints sizes, never
+    /// the bytes or the path.
+    UploadFile {
         room: RoomId,
         id: String,
         text: SendText,
         /// The parent of the thread this upload replies to.
         tmid: Option<String>,
-        image: crate::clipboard::ClipboardImage,
-        file_name: String,
+        source: crate::attach::Attachment,
+        file_name: UploadName,
     },
     /// Press a button of an app's message (`message-app-actions`): `POST /api/apps/ui.interaction/
     /// {appId}` (see `Client::block_action`). Answers `Action::BlockActionDone`. `Debug` prints
@@ -407,6 +451,10 @@ pub enum Effect {
         command: Vec<String>,
         file: std::path::PathBuf,
     },
+    /// Show the system's file chooser on `dir` and wait for the person to pick (`file-attach`; see
+    /// `attach::choose`). Answers `Action::FilesChosen` with the paths picked, none when it was
+    /// cancelled. Needs no server. `Debug` prints a length, never the path.
+    ChooseFiles { dir: FolderPath },
     /// Run an external program on a link: `command` is the program and its leading arguments, the
     /// url is added as the last one, never through a shell, with the standard streams detached.
     /// Answers `Action::LinkOpened`. Needs no server.
@@ -460,6 +508,15 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
             return Vec::new();
         }
         Effect::OpenFile { command, file } => return vec![open_file(command, file).await],
+        Effect::ChooseFiles { dir } => {
+            let dir = dir.as_path().to_path_buf();
+            let chosen = tokio::task::spawn_blocking(move || {
+                crate::attach::choose(&crate::attach::default_choosers(), &dir)
+            })
+            .await
+            .unwrap_or(Err(crate::attach::ChooseError::Failed));
+            return vec![Action::FilesChosen(chosen)];
+        }
         Effect::OpenUrl { command, url } => return vec![open_url(command, url).await],
         Effect::Notify(notice) => return notify(notice).await,
         Effect::ReadClipboard => return vec![read_clipboard().await],
@@ -529,7 +586,7 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
                     newer_id,
                     error,
                 },
-                Effect::SendMessage { room, id, .. } | Effect::UploadImage { room, id, .. } => {
+                Effect::SendMessage { room, id, .. } | Effect::UploadFile { room, id, .. } => {
                     Action::SendFailed { room, id, error }
                 }
                 Effect::EditMessage { room, id, .. } => Action::EditFailed { room, id, error },
@@ -562,6 +619,7 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
                 },
                 // Handled before the client was looked at.
                 Effect::OpenFile { .. }
+                | Effect::ChooseFiles { .. }
                 | Effect::OpenUrl { .. }
                 | Effect::Notify(_)
                 | Effect::ReadClipboard => {
@@ -754,20 +812,47 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
                 }
             }
         }
-        Effect::UploadImage {
+        Effect::UploadFile {
             room,
             id,
             text,
             tmid,
-            image,
+            source,
             file_name,
         } => {
             let thread = tmid.as_deref().map(|parent_id| crate::api::ThreadTarget {
                 parent_id,
                 also_in_channel: false,
             });
+            // The read is blocking IO, so it runs off the async threads, and the bytes live only
+            // until the request has been made.
+            let mime = source.mime();
+            let bytes = match tokio::task::spawn_blocking(move || source.read()).await {
+                Ok(Ok(bytes)) => bytes,
+                Ok(Err(why)) => {
+                    return vec![Action::SendFailed {
+                        room,
+                        id,
+                        error: ApiError::LocalFile(why),
+                    }];
+                }
+                Err(_) => {
+                    return vec![Action::SendFailed {
+                        room,
+                        id,
+                        error: ApiError::LocalFile(crate::attach::AttachRefused::Unreadable),
+                    }];
+                }
+            };
             match client
-                .upload_image(&room, text.as_str(), thread, &image, &file_name)
+                .upload_file(
+                    &room,
+                    text.as_str(),
+                    thread,
+                    mime,
+                    bytes,
+                    file_name.as_str(),
+                )
                 .await
             {
                 Ok(message) => vec![Action::MessageSent { room, id, message }],
@@ -883,6 +968,7 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
         | Effect::LoadRoomInfoFlag
         | Effect::SaveRoomInfoFlag(_)
         | Effect::OpenFile { .. }
+        | Effect::ChooseFiles { .. }
         | Effect::OpenUrl { .. }
         | Effect::Notify(_)
         | Effect::ReadClipboard
@@ -1795,21 +1881,21 @@ mod tests {
     }
 
     fn upload_effect() -> Effect {
-        Effect::UploadImage {
+        Effect::UploadFile {
             room: general(),
             id: "local-1".to_string(),
             text: SendText::new(SENTINEL.to_string()),
             tmid: None,
-            image: crate::clipboard::ClipboardImage {
+            source: crate::attach::Attachment::Image(crate::clipboard::ClipboardImage {
                 kind: crate::clipboard::ImageKind::Png,
                 bytes: std::sync::Arc::from(&b"\x89PNG-SENTINEL-BYTES"[..]),
-            },
-            file_name: "image-1.png".to_string(),
+            }),
+            file_name: UploadName::new("image-1.png".to_string()),
         }
     }
 
     #[tokio::test]
-    async fn upload_image_actions() {
+    async fn upload_actions() {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/api/v1/rooms.media/general"))
@@ -1848,6 +1934,104 @@ mod tests {
                 error: ApiError::Server(500),
             }]
         );
+    }
+
+    fn temp_file(tag: &str, name: &str, bytes: &[u8]) -> crate::attach::FileRef {
+        let dir = std::env::temp_dir().join(format!(
+            "rockettui-test-fx-upload-{tag}-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        crate::attach::resolve(path.to_str().unwrap(), None).unwrap()
+    }
+
+    fn file_effect(file: crate::attach::FileRef) -> Effect {
+        Effect::UploadFile {
+            room: general(),
+            id: "local-1".to_string(),
+            text: SendText::new(SENTINEL.to_string()),
+            tmid: None,
+            file_name: UploadName::new(file.name().to_string()),
+            source: crate::attach::Attachment::File(file),
+        }
+    }
+
+    async fn mount_upload(server: &MockServer) {
+        Mock::given(method("POST"))
+            .and(path("/api/v1/rooms.media/general"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(
+                serde_json::json!({"file": {"_id": "f-1"}}).to_string(),
+                "application/json",
+            ))
+            .mount(server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/rooms.mediaConfirm/general/f-1"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_raw(answer("srv-1", SENTINEL), "application/json"),
+            )
+            .mount(server)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_file_is_read_when_the_upload_runs_and_goes_out_with_its_own_type() {
+        let server = MockServer::start().await;
+        mount_upload(&server).await;
+        let file = temp_file("good", "report.pdf", b"%PDF-FILE-SENTINEL");
+        let actions = run(Ok(client_for(&server)), file_effect(file)).await;
+        assert!(
+            matches!(actions.as_slice(), [Action::MessageSent { .. }]),
+            "{actions:?}"
+        );
+        let requests = server.received_requests().await.unwrap();
+        let body = String::from_utf8_lossy(&requests[0].body);
+        assert!(body.contains("filename=\"report.pdf\""), "{body}");
+        assert!(body.contains("application/pdf") && body.contains("%PDF-FILE-SENTINEL"));
+    }
+
+    #[tokio::test]
+    async fn a_file_that_changed_after_it_was_attached_is_sent_as_it_is_now() {
+        let server = MockServer::start().await;
+        mount_upload(&server).await;
+        let file = temp_file("changed", "a.txt", b"old");
+        std::fs::write(file.path(), b"NEW-CONTENT").unwrap();
+        run(Ok(client_for(&server)), file_effect(file)).await;
+        let requests = server.received_requests().await.unwrap();
+        assert!(String::from_utf8_lossy(&requests[0].body).contains("NEW-CONTENT"));
+    }
+
+    #[tokio::test]
+    async fn a_file_that_is_gone_or_too_big_fails_the_row_and_sends_nothing() {
+        let server = MockServer::start().await;
+        mount_upload(&server).await;
+        let gone = temp_file("gone", "g.txt", b"x");
+        std::fs::remove_file(gone.path()).unwrap();
+        let big = temp_file("big", "b.bin", b"x");
+        std::fs::File::options()
+            .write(true)
+            .open(big.path())
+            .unwrap()
+            .set_len(crate::attach::MAX_FILE_BYTES + 1)
+            .unwrap();
+        for (file, why) in [
+            (gone, crate::attach::AttachRefused::NotAFile),
+            (big, crate::attach::AttachRefused::TooLarge),
+        ] {
+            let actions = run(Ok(client_for(&server)), file_effect(file)).await;
+            assert_eq!(
+                actions,
+                [Action::SendFailed {
+                    room: general(),
+                    id: "local-1".to_string(),
+                    error: ApiError::LocalFile(why),
+                }]
+            );
+        }
+        assert!(server.received_requests().await.unwrap().is_empty());
     }
 
     #[tokio::test]

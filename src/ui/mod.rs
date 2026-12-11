@@ -9,6 +9,7 @@ pub mod context;
 pub mod emoji;
 pub mod emoji_names;
 pub mod error_screen;
+pub mod file_picker;
 pub mod help;
 pub mod image_view;
 pub mod input;
@@ -84,6 +85,7 @@ pub fn view(frame: &mut Frame, app: &App) {
     picker::render(frame, &areas, app);
     mention_box::render(frame, &areas, app);
     switcher::render(frame, &areas, app);
+    file_picker::render(frame, &areas, app);
     channels::render(frame, &areas, app);
     link_picker::render(frame, &areas, app);
     app_action_picker::render(frame, &areas, app);

@@ -69,6 +69,7 @@ pub const ACTION_NAMES: &[&str] = &[
     "cancel_quote",
     "toggle_room_info",
     "paste_clipboard",
+    "attach_file",
     "toggle_reply_to_channel",
     "switch_room",
     "show_help",
@@ -160,6 +161,7 @@ pub fn action_from_name(name: &str) -> Option<Action> {
         "cancel_quote" => Action::CancelQuote,
         "toggle_room_info" => Action::ToggleRoomInfo,
         "paste_clipboard" => Action::PasteClipboard,
+        "attach_file" => Action::AttachFile,
         "toggle_reply_to_channel" => Action::ToggleReplyToChannel,
         "close_thread" => Action::CloseThread,
         "switch_room" => Action::SwitchRoom,
@@ -238,6 +240,7 @@ pub fn name_of(action: &Action) -> Option<&'static str> {
         Action::CancelQuote => Some("cancel_quote"),
         Action::ToggleRoomInfo => Some("toggle_room_info"),
         Action::PasteClipboard => Some("paste_clipboard"),
+        Action::AttachFile => Some("attach_file"),
         Action::ToggleReplyToChannel => Some("toggle_reply_to_channel"),
         Action::CloseThread => Some("close_thread"),
         Action::SwitchRoom => Some("switch_room"),
@@ -305,6 +308,7 @@ pub fn name_of(action: &Action) -> Option<&'static str> {
         | Action::AttachmentDownloadFailed { .. }
         | Action::AttachmentOpened(_)
         | Action::LinkOpened(_)
+        | Action::FilesChosen(_)
         | Action::BlockActionDone(_)
         | Action::RoomInfoFlagLoaded(_)
         | Action::VideoPosterReady { .. }

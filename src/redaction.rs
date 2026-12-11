@@ -1162,3 +1162,65 @@ async fn a_program_that_prints_the_sentinel_leaks_nothing() {
     no_sentinel("decode of program output", &format!("{decoded:?}"));
     assert!(decoded.is_err());
 }
+
+/// A file chosen to be attached holds a path and a name that are the user's own: no `Debug` or
+/// `Display` of the draft, the pending row, the effect or the errors shows them or the contents
+/// (`file-attach`).
+#[test]
+fn an_attached_file_leaks_no_path_name_or_contents() {
+    let dir = std::env::temp_dir().join(format!(
+        "rockettui-test-redact-{TOKEN}-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{BODY}.txt"));
+    std::fs::write(&path, format!("{USER} {PASS}")).unwrap();
+    let file = crate::attach::resolve(path.to_str().unwrap(), None).unwrap();
+    no_sentinel("FileRef", &format!("{file:?}"));
+    no_sentinel(
+        "Attachment",
+        &format!("{:?}", crate::attach::Attachment::File(file.clone())),
+    );
+    no_sentinel(
+        "UploadName",
+        &format!(
+            "{:?}",
+            crate::effect::UploadName::new(file.name().to_string())
+        ),
+    );
+    for refused in [
+        crate::attach::AttachRefused::NotAFile,
+        crate::attach::AttachRefused::Unreadable,
+        crate::attach::AttachRefused::TooLarge,
+        crate::attach::AttachRefused::Empty,
+    ] {
+        sweep_both!("ApiError::LocalFile", ApiError::LocalFile(refused));
+        no_sentinel(
+            "send_error_text",
+            &crate::app::send::send_error_text(ApiError::LocalFile(refused), false),
+        );
+    }
+    let listing = crate::attach::list_dir(&dir, true);
+    no_sentinel("Listing", &format!("{listing:?}"));
+
+    let mut app = crate::test_util::app_80x24();
+    app.open_room(RoomId("general".to_string()));
+    press(&mut app, "i");
+    app.input.insert_file(file).unwrap();
+    no_sentinel("InputBuffer", &format!("{:?}", app.input));
+    press(&mut app, "<CR>");
+    no_sentinel("uploads", &format!("{:?}", app.uploads));
+    no_sentinel("effects", &format!("{:?}", app.effects));
+    let chooser = Effect::ChooseFiles {
+        dir: crate::effect::FolderPath::new(dir.clone()),
+    };
+    no_sentinel("Effect::ChooseFiles", &format!("{chooser:?}"));
+    no_sentinel(
+        "Action::FilesChosen",
+        &format!("{:?}", Action::FilesChosen(Ok(vec![path.clone()]))),
+    );
+    app.attach.start_dir = Some(dir);
+    press(&mut app, "i<C-o>o");
+    no_sentinel("picker", &format!("{:?}", app.attach.picker));
+    no_sentinel("effects after o", &format!("{:?}", app.effects));
+}

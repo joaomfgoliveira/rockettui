@@ -87,6 +87,11 @@ fn reduce(app: &mut App, action: Action) {
                 image_view::key(app, chord);
                 return;
             }
+            // An open file picker takes every key (see `app::file_picker`).
+            if app.attach.picker.is_some() {
+                crate::app::file_picker::key(app, chord);
+                return;
+            }
             // An open room switcher takes every key, so letters are the search (see
             // `app::switcher`).
             if app.switcher.is_some() {
@@ -139,6 +144,7 @@ fn reduce(app: &mut App, action: Action) {
                 || app.emoji_box.is_some()
                 || app.mention_box.is_some()
                 || app.switcher.is_some()
+                || app.attach.picker.is_some()
                 || app.channel_picker.is_some()
                 || app.link_picker.is_some()
                 || app.app_action_picker.is_some()
@@ -290,6 +296,7 @@ fn reduce(app: &mut App, action: Action) {
         }
         Action::AttachmentOpened(result) => open::on_opened(app, result),
         Action::LinkOpened(result) => links::on_opened(app, result),
+        Action::FilesChosen(result) => crate::app::file_picker::on_files_chosen(app, result),
         Action::BlockActionDone(result) => app_actions::on_done(app, result),
         Action::VideoPosterReady { video, decoded } => {
             video::on_poster_ready(app, video, decoded);
@@ -489,6 +496,7 @@ fn reduce(app: &mut App, action: Action) {
         Action::QuoteMessage => quote::start(app),
         Action::CancelQuote => quote::cancel(app),
         Action::PasteClipboard => clipboard::request(app),
+        Action::AttachFile => crate::app::file_picker::open(app),
         Action::ClipboardRead(read) => clipboard::on_read(app, read),
         Action::ToggleReplyToChannel => thread::toggle_also_in_channel(app),
         Action::CloseThread => thread::close(app),
@@ -509,6 +517,9 @@ fn reduce(app: &mut App, action: Action) {
         Action::Paste(text) if app.search_prompt.is_some() => search::prompt_paste(app, &text),
         Action::Paste(text) if app.emoji_box.is_some() => react::paste(app, &text),
         Action::Paste(text) if app.mention_box.is_some() => mention::paste(app, &text),
+        Action::Paste(text) if app.attach.picker.is_some() => {
+            crate::app::file_picker::paste(app, &text)
+        }
         Action::Paste(text) if app.switcher.is_some() => switcher::paste(app, &text),
         Action::Paste(text) if app.thread_list.is_some() => thread_list::paste(app, &text),
         Action::Paste(text) => match app.mode {

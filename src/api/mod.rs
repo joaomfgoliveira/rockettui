@@ -26,7 +26,7 @@ use std::time::Duration;
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a whole request may take.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
-/// How long an image upload may take as a whole: the body is up to `clipboard::MAX_IMAGE_BYTES`.
+/// How long a file upload may take as a whole: the body is up to `attach::MAX_FILE_BYTES`.
 pub const UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 /// Largest response body accepted.
 pub const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
@@ -63,6 +63,9 @@ pub enum ApiError {
     Rejected,
     /// The connection broke after it was made, so the request may or may not have been processed.
     ConnectionLost,
+    /// A file chosen to be attached could not be read when its upload started, so no request
+    /// was made (`file-attach`).
+    LocalFile(crate::attach::AttachRefused),
 }
 
 /// One fixed, actionable line per error (D-06). It is the status-bar text.
@@ -110,6 +113,7 @@ impl fmt::Display for ApiError {
             ApiError::ConnectionLost => {
                 write!(f, "connection lost during the request: check the network")
             }
+            ApiError::LocalFile(why) => write!(f, "attached file: {}", why.message()),
         }
     }
 }
@@ -992,7 +996,7 @@ impl Client {
         Ok(map::message(room, resp.message))
     }
 
-    /// Send `image` to `room` as a file upload, with `text` as the message that carries it (empty
+    /// Send a file (`bytes`, of media type `mime`) to `room` as a file upload, with `text` as the message that carries it (empty
     /// for none), in two requests, the flow of Rocket.Chat 6.10 and later (`rooms.upload` was
     /// deprecated in 6.10 and is gone from the newer servers): `POST rooms.media/{rid}` stores the
     /// file as a multipart `file` and answers its id, then `POST rooms.mediaConfirm/{rid}/{fileId}`
@@ -1003,17 +1007,18 @@ impl Client {
     /// The server picks the id of this message, so there is no client id to reconcile with. An
     /// error on the first request means nothing was sent; one on the second leaves an unconfirmed
     /// file the server discards by itself.
-    pub async fn upload_image(
+    pub async fn upload_file(
         &self,
         room: &RoomId,
         text: &str,
         thread: Option<ThreadTarget<'_>>,
-        image: &crate::clipboard::ClipboardImage,
+        mime: &str,
+        bytes: Vec<u8>,
         file_name: &str,
     ) -> Result<Message, ApiError> {
-        let part = reqwest::multipart::Part::bytes(image.bytes.to_vec())
+        let part = reqwest::multipart::Part::bytes(bytes)
             .file_name(file_name.to_string())
-            .mime_str(image.kind.mime())
+            .mime_str(mime)
             .map_err(|_| ApiError::Client)?;
         let request = self
             .http
@@ -1791,7 +1796,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn upload_image_stores_the_file_then_confirms_the_message() {
+    async fn upload_file_stores_the_file_then_confirms_the_message() {
         let server = MockServer::start().await;
         mount_media(&server, "r-general").await;
         Mock::given(method("POST"))
@@ -1808,7 +1813,14 @@ mod tests {
             .await;
         let room = RoomId("r-general".to_string());
         let message = client_for(&server)
-            .upload_image(&room, "look", None, &png_image(), "image-1.png")
+            .upload_file(
+                &room,
+                "look",
+                None,
+                "image/png",
+                png_image().bytes.to_vec(),
+                "image-1.png",
+            )
             .await
             .expect("upload works");
         assert_eq!(message.id, "srv-id");
@@ -1830,7 +1842,38 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn upload_image_in_a_thread_names_the_parent_and_an_empty_text_is_left_out() {
+    async fn upload_file_sends_any_type_under_its_own_name_and_type() {
+        let server = MockServer::start().await;
+        mount_media(&server, "r-general").await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/rooms.mediaConfirm/r-general/f-1"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_raw(send_answer("srv-id", "see"), "application/json"),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        client_for(&server)
+            .upload_file(
+                &RoomId("r-general".to_string()),
+                "see",
+                None,
+                "application/pdf",
+                b"%PDF-SENTINEL-BYTES".to_vec(),
+                "report.pdf",
+            )
+            .await
+            .expect("upload works");
+        let requests = server.received_requests().await.expect("recorded");
+        let body = String::from_utf8_lossy(&requests[0].body);
+        assert!(body.contains("filename=\"report.pdf\""), "{body}");
+        assert!(body.contains("application/pdf"));
+        assert!(body.contains("%PDF-SENTINEL-BYTES"));
+    }
+
+    #[tokio::test]
+    async fn upload_file_in_a_thread_names_the_parent_and_an_empty_text_is_left_out() {
         let server = MockServer::start().await;
         mount_media(&server, "r-general").await;
         Mock::given(method("POST"))
@@ -1850,11 +1893,12 @@ mod tests {
             also_in_channel: false,
         };
         client_for(&server)
-            .upload_image(
+            .upload_file(
                 &RoomId("r-general".to_string()),
                 "",
                 Some(thread),
-                &png_image(),
+                "image/png",
+                png_image().bytes.to_vec(),
                 "image-1.png",
             )
             .await
@@ -1862,7 +1906,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn upload_image_refused_by_the_server_is_rejected_and_never_confirms() {
+    async fn upload_file_refused_by_the_server_is_rejected_and_never_confirms() {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/api/v1/rooms.media/r-general"))
@@ -1871,11 +1915,12 @@ mod tests {
             .mount(&server)
             .await;
         let error = client_for(&server)
-            .upload_image(
+            .upload_file(
                 &RoomId("r-general".to_string()),
                 "x",
                 None,
-                &png_image(),
+                "image/png",
+                png_image().bytes.to_vec(),
                 "image-1.png",
             )
             .await
@@ -1896,11 +1941,12 @@ mod tests {
             .mount(&server)
             .await;
         let _ = client_for(&server)
-            .upload_image(
+            .upload_file(
                 &RoomId("r-general".to_string()),
                 "x",
                 None,
-                &png_image(),
+                "image/png",
+                png_image().bytes.to_vec(),
                 "image-1.png",
             )
             .await;

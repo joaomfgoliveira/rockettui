@@ -24,9 +24,10 @@
 
 use crate::api::ApiError;
 use crate::app::{App, Focus, InputTarget, LOCAL_AUTHOR, Mode, StatusMsg, messages, thread};
+use crate::attach::Attachment;
 use crate::config::settings::FollowOnSend;
 use crate::data::{Message, MessageKind, RoomId, SendState};
-use crate::effect::{Effect, SendText};
+use crate::effect::{Effect, SendText, UploadName};
 
 /// Enter in Insert mode (D-15): turn the draft into a pending message of the open room, clear the
 /// draft, stay in Insert mode and start the send when the room has none in flight.
@@ -88,36 +89,44 @@ pub fn submit(app: &mut App) {
         },
     };
     let parts = app.input.take_parts();
-    if parts.text.trim().is_empty() && parts.images.is_empty() {
+    if parts.text.trim().is_empty() && parts.attachments.is_empty() {
         return;
     }
     let author = app
         .own_username
         .clone()
         .unwrap_or_else(|| LOCAL_AUTHOR.to_string());
-    // A text draft is one row; a draft with images is one row per image, in chip order, the first
-    // carrying the caption and the quote (`message-sending`).
+    // A text draft is one row; a draft with attachments is one row per attachment, in chip order,
+    // the first carrying the caption and the quote (`message-sending`).
     let mut rows = Vec::new();
-    if parts.images.is_empty() {
+    if parts.attachments.is_empty() {
         rows.push(pending_row(
             app, &room, &author, &tmid, tshow, parts.text, quote,
         ));
     } else {
         let mut caption = Some(parts.text);
         let mut quote = quote;
-        for (i, image) in parts.images.into_iter().enumerate() {
+        for (i, source) in parts.attachments.into_iter().enumerate() {
             let caption = caption.take().unwrap_or_default();
-            let name = format!("image-{}.{}", i + 1, image.kind.extension());
+            let (name, marker) = match &source {
+                Attachment::Image(image) => (
+                    format!("image-{}.{}", i + 1, image.kind.extension()),
+                    IMAGE_ROW.to_string(),
+                ),
+                Attachment::File(file) => {
+                    (file.name().to_string(), format!("[file: {}]", file.name()))
+                }
+            };
             let shown = if caption.is_empty() {
-                IMAGE_ROW.to_string()
+                marker
             } else {
-                format!("{caption} {IMAGE_ROW}")
+                format!("{caption} {marker}")
             };
             let row = pending_row(app, &room, &author, &tmid, tshow, shown, quote.take());
             app.uploads.insert(
                 row.id.clone(),
                 PendingUpload {
-                    image,
+                    source,
                     name,
                     caption,
                 },
@@ -150,15 +159,16 @@ pub fn submit(app: &mut App) {
     pump(app, &room);
 }
 
-/// What an upload row shows in place of the image.
+/// What an upload row shows in place of an image. A file shows `[file: name]`.
 const IMAGE_ROW: &str = "[image]";
 
-/// An image waiting to be sent in a pending row: the bytes, the file name it goes out under and
-/// the text of the message that carries it (empty for all but the first image of a draft). The
-/// quote, if any, stays on the row. `Debug` prints sizes only.
+/// An image or file waiting to be sent in a pending row: what to send (an image's bytes, or the
+/// path of a file that is read when the upload starts), the name it goes out under and the text of
+/// the message that carries it (empty for all but the first attachment of a draft). The quote, if
+/// any, stays on the row. `Debug` prints sizes only.
 #[derive(Clone)]
 pub struct PendingUpload {
-    pub image: crate::clipboard::ClipboardImage,
+    pub source: Attachment,
     pub name: String,
     pub caption: String,
 }
@@ -168,7 +178,7 @@ impl std::fmt::Debug for PendingUpload {
         write!(
             f,
             "PendingUpload {{ {:?}, caption_len: {} }}",
-            self.image,
+            self.source,
             self.caption.len()
         )
     }
@@ -209,7 +219,7 @@ fn pending_row(
     }
 }
 
-/// Drop the images of upload rows that are gone (discarded, or confirmed and replaced).
+/// Drop the attachments of upload rows that are gone (discarded, or confirmed and replaced).
 pub fn forget_uploads(app: &mut App) {
     if app.uploads.is_empty() {
         return;
@@ -313,7 +323,7 @@ pub fn pump(app: &mut App, room: &RoomId) {
     next.send = SendState::Sending;
     // An upload has no client id on the server and no reconcile step: a retry sends it again.
     if let Some(upload) = upload {
-        let effect = Effect::UploadImage {
+        let effect = Effect::UploadFile {
             room: room.clone(),
             id: next.id.clone(),
             text: SendText::new(crate::app::quote::wire_text_of(
@@ -321,8 +331,8 @@ pub fn pump(app: &mut App, room: &RoomId) {
                 &upload.caption,
             )),
             tmid: next.tmid.clone(),
-            image: upload.image,
-            file_name: upload.name,
+            source: upload.source,
+            file_name: UploadName::new(upload.name),
         };
         app.effects.push(effect);
         return;
@@ -542,7 +552,14 @@ pub fn on_failed(app: &mut App, room: RoomId, id: String, error: ApiError) {
         return;
     }
     let unconfirmed = error.outcome_unknown();
-    app.status_msg = Some(StatusMsg::Error(send_error_text(error, unconfirmed)));
+    // A refused upload is usually the server's file policy (a blocked type such as SVG, or its size
+    // limit), not a read-only room, so it gets its own words.
+    let text = if error == ApiError::Rejected && app.uploads.contains_key(&id) {
+        UPLOAD_REJECTED.to_string()
+    } else {
+        send_error_text(error, unconfirmed)
+    };
+    app.status_msg = Some(StatusMsg::Error(text));
     if let Some(slot) = find_mut(app, &room, &id).filter(|m| m.send == SendState::Sending) {
         slot.send = if unconfirmed {
             SendState::Unconfirmed
@@ -552,6 +569,10 @@ pub fn on_failed(app: &mut App, room: RoomId, id: String, error: ApiError) {
         pump(app, &room);
     }
 }
+
+/// The status text of an upload the server refused. Fixed: it never holds the file name or any
+/// server text.
+const UPLOAD_REJECTED: &str = "file not sent: the server refused it (type or size not allowed)";
 
 /// `message not sent: <reason>`, or `message may not have been sent: <reason>` when the outcome is
 /// unknown, with one fixed reason per error kind. It is deliberately not `ApiError`'s `Display`,
@@ -586,6 +607,7 @@ pub(crate) fn error_reason(error: ApiError) -> String {
         ApiError::Client => "cannot build the HTTP client".to_string(),
         ApiError::Rejected => "rejected by the server".to_string(),
         ApiError::ConnectionLost => "connection lost".to_string(),
+        ApiError::LocalFile(why) => format!("attached file: {}", why.message()),
     }
 }
 
@@ -1648,19 +1670,22 @@ mod tests {
         app.effects
             .iter()
             .filter_map(|e| match e {
-                Effect::UploadImage {
+                Effect::UploadFile {
                     id,
                     text,
                     tmid,
-                    image,
+                    source,
                     file_name,
                     ..
                 } => Some((
                     id.clone(),
                     text.as_str().to_string(),
                     tmid.clone(),
-                    file_name.clone(),
-                    image.bytes[0],
+                    file_name.as_str().to_string(),
+                    match source {
+                        Attachment::Image(image) => image.bytes[0],
+                        Attachment::File(_) => 0,
+                    },
                 )),
                 _ => None,
             })
@@ -1696,7 +1721,7 @@ mod tests {
         assert_eq!(held.len(), before + 1);
         assert_eq!(held[before].send, SendState::Sending);
         assert_eq!(held[before].body, "look [image]");
-        assert!(app.input.is_empty() && app.input.images().is_empty());
+        assert!(app.input.is_empty() && app.input.attachments().is_empty());
         assert_eq!(app.uploads.len(), 1);
         assert_eq!(app.mode, Mode::Insert);
     }
@@ -1791,7 +1816,11 @@ mod tests {
             Some(StatusMsg::Error(text)) => assert_eq!(text, "encrypted, not supported"),
             _ => panic!("expected the encrypted-room error"),
         }
-        assert_eq!(app.input.images().len(), 1, "the draft keeps its image");
+        assert_eq!(
+            app.input.attachments().len(),
+            1,
+            "the draft keeps its image"
+        );
         assert_eq!(app.messages[&secrets].len(), before);
         assert!(app.effects.is_empty() && app.uploads.is_empty());
     }
@@ -1914,22 +1943,249 @@ mod tests {
         );
     }
 
+    // ---- file uploads (file-attach) ----
+
+    fn disk_file(tag: &str, name: &str, bytes: &[u8]) -> crate::attach::FileRef {
+        let dir = std::env::temp_dir().join(format!(
+            "rockettui-test-sendfile-{tag}-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        crate::attach::resolve(path.to_str().unwrap(), None).unwrap()
+    }
+
+    fn file_sources(app: &App) -> Vec<(String, String)> {
+        app.effects
+            .iter()
+            .filter_map(|e| match e {
+                Effect::UploadFile {
+                    id,
+                    source: Attachment::File(file),
+                    ..
+                } => Some((id.clone(), file.name().to_string())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_file_is_one_pending_upload_with_the_text_as_caption() {
+        let mut app = open_general_app();
+        let before = app.messages[&general()].len();
+        press(&mut app, "i");
+        app.input.insert_str("the report ");
+        app.input
+            .insert_file(disk_file("caption", "report.pdf", b"%PDF"))
+            .unwrap();
+        press(&mut app, "<CR>");
+        assert_eq!(
+            uploads(&app),
+            vec![(
+                "local-1".to_string(),
+                "the report".to_string(),
+                None,
+                "report.pdf".to_string(),
+                0
+            )]
+        );
+        assert_eq!(file_sources(&app).len(), 1);
+        let held = &app.messages[&general()];
+        assert_eq!(held[before].body, "the report [file: report.pdf]");
+        assert_eq!(held[before].send, SendState::Sending);
+        assert!(app.input.is_empty() && app.input.attachments().is_empty());
+    }
+
+    #[test]
+    fn a_draft_of_only_a_file_is_sent_and_mixes_with_images_in_chip_order() {
+        let mut app = open_general_app();
+        press(&mut app, "i");
+        app.input
+            .insert_file(disk_file("mix", "a.txt", b"a"))
+            .unwrap();
+        app.input.insert_image(shot(4)).unwrap();
+        press(&mut app, "<CR>");
+        assert_eq!(app.messages[&general()].last().unwrap().body, "[image]");
+        let first = uploads(&app);
+        assert_eq!((first[0].1.as_str(), first[0].3.as_str()), ("", "a.txt"));
+        assert_eq!(
+            states(&app, 2),
+            vec![SendState::Sending, SendState::Queued { reconcile: false }]
+        );
+        app.effects.clear();
+        answer_sent(&mut app, "local-1", 1_794_909_600);
+        let second = uploads(&app);
+        assert_eq!(
+            (second[0].0.as_str(), second[0].3.as_str(), second[0].4),
+            ("local-2", "image-2.png", 4)
+        );
+    }
+
+    #[test]
+    fn a_file_in_a_thread_replies_to_that_thread() {
+        let mut app = quoting_app();
+        app.messages.get_mut(&general()).unwrap()[0].tcount = 1;
+        press(&mut app, "gti");
+        app.input
+            .insert_file(disk_file("thread", "t.txt", b"t"))
+            .unwrap();
+        press(&mut app, "<CR>");
+        let sent = uploads(&app);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].2.as_deref(), Some("m-bob"));
+    }
+
+    #[test]
+    fn a_file_in_an_encrypted_room_is_refused_and_the_chip_stays() {
+        let secrets = RoomId("secrets".to_string());
+        let mut app = app_80x24();
+        app.open_room(secrets.clone());
+        press(&mut app, "i");
+        app.input
+            .insert_file(disk_file("enc", "e.txt", b"e"))
+            .unwrap();
+        press(&mut app, "<CR>");
+        match &app.status_msg {
+            Some(StatusMsg::Error(text)) => assert_eq!(text, "encrypted, not supported"),
+            _ => panic!("expected the encrypted-room error"),
+        }
+        assert_eq!(app.input.attachments().len(), 1);
+        assert!(app.effects.is_empty() && app.uploads.is_empty());
+    }
+
+    #[test]
+    fn a_failed_file_upload_is_retried_with_the_same_file_and_discard_lets_it_go() {
+        let mut app = open_general_app();
+        press(&mut app, "i");
+        app.input
+            .insert_file(disk_file("retry", "r.txt", b"r"))
+            .unwrap();
+        press(&mut app, "<CR>");
+        app.effects.clear();
+        update(
+            &mut app,
+            Action::SendFailed {
+                room: general(),
+                id: "local-1".to_string(),
+                error: ApiError::LocalFile(crate::attach::AttachRefused::NotAFile),
+            },
+        );
+        assert_eq!(states(&app, 1), vec![SendState::Failed]);
+        match &app.status_msg {
+            Some(StatusMsg::Error(text)) => {
+                assert_eq!(text, "message not sent: attached file: Not a file");
+            }
+            _ => panic!("expected the file error"),
+        }
+        press(&mut app, "<Esc>");
+        app.focus = Focus::Messages;
+        crate::app::messages::follow_newest(&mut app, &general());
+        press(&mut app, "r");
+        assert_eq!(
+            file_sources(&app),
+            [("local-1".to_string(), "r.txt".to_string())]
+        );
+        answer_failed(&mut app, "local-1");
+        press(&mut app, "dd");
+        assert!(app.uploads.is_empty());
+    }
+
+    #[test]
+    fn a_refused_upload_says_the_server_refused_the_file() {
+        let mut app = open_general_app();
+        press(&mut app, "i");
+        app.input
+            .insert_file(disk_file("refused", "tos.svg", b"<svg/>"))
+            .unwrap();
+        press(&mut app, "<CR>");
+        update(
+            &mut app,
+            Action::SendFailed {
+                room: general(),
+                id: "local-1".to_string(),
+                error: ApiError::Rejected,
+            },
+        );
+        assert_eq!(states(&app, 1), vec![SendState::Failed]);
+        match &app.status_msg {
+            Some(StatusMsg::Error(text)) => {
+                assert_eq!(
+                    text,
+                    "file not sent: the server refused it (type or size not allowed)"
+                );
+                assert!(!text.contains("svg"), "no file name");
+            }
+            _ => panic!("expected the upload error"),
+        }
+    }
+
+    #[test]
+    fn a_refused_text_message_keeps_its_own_words() {
+        let mut app = open_general_app();
+        press(&mut app, "ihi<CR>");
+        update(
+            &mut app,
+            Action::SendFailed {
+                room: general(),
+                id: "local-1".to_string(),
+                error: ApiError::Rejected,
+            },
+        );
+        match &app.status_msg {
+            Some(StatusMsg::Error(text)) => {
+                assert_eq!(
+                    text,
+                    "message not sent: rejected (read-only, muted or too long)"
+                );
+            }
+            _ => panic!("expected the send error"),
+        }
+    }
+
+    #[test]
+    fn debug_of_a_file_upload_prints_no_path_no_name_and_no_caption() {
+        let upload = PendingUpload {
+            source: Attachment::File(disk_file("SECRETDIR", "SECRETNAME.txt", b"x")),
+            name: "SECRETNAME.txt".to_string(),
+            caption: "SENTINEL-CAPTION".to_string(),
+        };
+        let shown = format!("{upload:?}");
+        assert!(
+            !shown.contains("SECRET") && !shown.contains("SENTINEL"),
+            "{shown}"
+        );
+        let effect = Effect::UploadFile {
+            room: general(),
+            id: "local-1".to_string(),
+            text: SendText::new("SENTINEL-TEXT".to_string()),
+            tmid: None,
+            source: upload.source.clone(),
+            file_name: UploadName::new("SECRETNAME.txt".to_string()),
+        };
+        let shown = format!("{effect:?}");
+        assert!(
+            !shown.contains("SECRET") && !shown.contains("SENTINEL"),
+            "{shown}"
+        );
+    }
+
     #[test]
     fn debug_of_an_upload_prints_no_bytes_and_no_caption() {
         let upload = PendingUpload {
-            image: shot(9),
+            source: Attachment::Image(shot(9)),
             name: "image-1.png".to_string(),
             caption: "SENTINEL-CAPTION".to_string(),
         };
         let shown = format!("{upload:?}");
         assert!(!shown.contains("SENTINEL") && !shown.contains("[9"));
-        let effect = Effect::UploadImage {
+        let effect = Effect::UploadFile {
             room: general(),
             id: "local-1".to_string(),
             text: SendText::new("SENTINEL-TEXT".to_string()),
             tmid: None,
-            image: shot(9),
-            file_name: "image-1.png".to_string(),
+            source: Attachment::Image(shot(9)),
+            file_name: UploadName::new("image-1.png".to_string()),
         };
         assert!(!format!("{effect:?}").contains("SENTINEL"));
     }
