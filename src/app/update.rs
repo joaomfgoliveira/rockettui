@@ -107,6 +107,11 @@ fn reduce(app: &mut App, action: Action) {
             {
                 return;
             }
+            // An open settings page takes every key (see `app::settings_page`).
+            if app.settings_page.is_some() {
+                crate::app::settings_page::key(app, chord);
+                return;
+            }
             // An open help overlay takes the keys next (see `app::help`).
             if app.help.is_some() {
                 help_key(app, chord);
@@ -149,6 +154,7 @@ fn reduce(app: &mut App, action: Action) {
                 || app.link_picker.is_some()
                 || app.app_action_picker.is_some()
                 || app.image_view.is_some()
+                || app.settings_page.is_some()
                 || app.thread_list.as_ref().is_some_and(|l| l.searching)
             {
                 return;
@@ -279,6 +285,9 @@ fn reduce(app: &mut App, action: Action) {
         Action::SiteUrlLoaded(url) => quote::on_site_url(app, Some(url)),
         Action::SiteUrlFailed => quote::on_site_url(app, None),
         Action::RecentsLoaded(loaded) => app.emoji_recents.merge_loaded(loaded),
+        Action::SettingSaved { key, result } => {
+            crate::app::settings_page::on_saved(app, key, result.map(|s| *s));
+        }
         Action::RoomInfoFlagLoaded(on) => room_info::on_flag_loaded(app, on),
         Action::EmojiImageReady { emoji, image } => emoji::on_image_ready(app, emoji, image),
         Action::EmojiImageFailed(emoji) => emoji::on_image_failed(app, emoji),

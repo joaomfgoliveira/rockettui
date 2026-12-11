@@ -416,6 +416,12 @@ pub enum Effect {
     /// Write the room info banner's flag. Answers nothing: a file that cannot be written leaves the
     /// flag working for the session. Needs no server.
     SaveRoomInfoFlag(bool),
+    /// Write one setting to `config.toml` (`config::write::save_setting`). Answers
+    /// `Action::SettingSaved`. Needs no server. Only the settings page starts it.
+    SaveSetting {
+        key: &'static str,
+        value: crate::config::write::SettingValue,
+    },
     /// Get the image of one custom emoji: from the disk cache when it holds this `etag`, else with
     /// `GET <server>/emoji-custom/<name>.<ext>`, then decode it. Answers
     /// `Action::EmojiImageReady` or `Action::EmojiImageFailed`.
@@ -506,6 +512,21 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
             let _ = tokio::task::spawn_blocking(move || save_room_info_flag(dir.as_deref(), flag))
                 .await;
             return Vec::new();
+        }
+        Effect::SaveSetting { key, value } => {
+            let result = tokio::task::spawn_blocking(move || {
+                let dir = crate::config::paths::config_dir(
+                    std::env::var_os("XDG_CONFIG_HOME"),
+                    std::env::var_os("HOME"),
+                )
+                .ok_or_else(|| "no config directory: set HOME or XDG_CONFIG_HOME".to_string())?;
+                crate::config::write::save_setting(&dir, key, &value)
+                    .map(Box::new)
+                    .map_err(|e| e.message().to_string())
+            })
+            .await
+            .unwrap_or_else(|_| Err("the save did not finish".to_string()));
+            return vec![Action::SettingSaved { key, result }];
         }
         Effect::OpenFile { command, file } => return vec![open_file(command, file).await],
         Effect::ChooseFiles { dir } => {
@@ -618,7 +639,8 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
                     error: crate::api::DownloadError::Failed,
                 },
                 // Handled before the client was looked at.
-                Effect::OpenFile { .. }
+                Effect::SaveSetting { .. }
+                | Effect::OpenFile { .. }
                 | Effect::ChooseFiles { .. }
                 | Effect::OpenUrl { .. }
                 | Effect::Notify(_)
@@ -967,6 +989,7 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
         | Effect::SaveRecents(_)
         | Effect::LoadRoomInfoFlag
         | Effect::SaveRoomInfoFlag(_)
+        | Effect::SaveSetting { .. }
         | Effect::OpenFile { .. }
         | Effect::ChooseFiles { .. }
         | Effect::OpenUrl { .. }

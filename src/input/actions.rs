@@ -311,6 +311,7 @@ pub fn name_of(action: &Action) -> Option<&'static str> {
         | Action::FilesChosen(_)
         | Action::BlockActionDone(_)
         | Action::RoomInfoFlagLoaded(_)
+        | Action::SettingSaved { .. }
         | Action::VideoPosterReady { .. }
         | Action::VideoPosterFailed { .. }
         | Action::VideoFrame { .. }

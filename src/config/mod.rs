@@ -4,12 +4,14 @@
 //! filesystem) with a thin IO shell (`load_from_dir`, `load`). Config is loaded once, before the
 //! terminal starts, and held in `App`; the reducer never reads files (TEA).
 
+pub mod catalog;
 pub mod connection;
 pub mod diag;
 pub mod keymap;
 pub mod paths;
 pub mod settings;
 pub mod theme;
+pub mod write;
 
 use crate::input::keymap::{Keymap, default_keymap};
 use std::path::Path;

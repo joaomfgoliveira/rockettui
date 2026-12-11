@@ -1,6 +1,6 @@
-//! Where the config files live and how they are read. The only module that touches the
-//! filesystem, and it only reads: nothing under the config directory is ever created, written,
-//! chmodded or deleted (CONF-01).
+//! Where the config files live and how they are read. This module only reads: nothing under the
+//! config directory is created, written, chmodded or deleted here (CONF-01). The one writer is
+//! `config::write`, and it runs only for an explicit save from the settings page.
 
 use super::Sources;
 use super::diag::{ConfigFile, Problem, Severity};
@@ -84,7 +84,7 @@ pub fn read_source(dir: &Path, file: ConfigFile, out: &mut Vec<Problem>) -> Opti
 }
 
 /// The permission bits of `path`, following symlinks like `read_source`. Only reads the metadata:
-/// nothing is created, written or chmodded (D-04 warns, it never fixes). `None` off Unix.
+/// nothing is created, written or chmodded (D-04 warns, it never fixes; `config::write` keeps the mode it finds). `None` off Unix.
 #[cfg(unix)]
 fn file_mode(path: &Path) -> Option<u32> {
     use std::os::unix::fs::PermissionsExt;

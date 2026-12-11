@@ -67,6 +67,14 @@ then exits with code 1 and repeats the report on stderr; it never starts half co
 
 ### `config.toml`
 
+Most of the plain settings below can also be changed from inside the app with `:settings`: `j`/`k`
+move, `Space` (or `l`/`h`) toggles or cycles, `Enter` types a number or text, `Esc` closes. A change
+is checked the way startup checks the file, then written to `config.toml` (the file is created with
+mode 600 if it is missing; comments and other keys are left as they were). Most settings apply at
+once; `keymap_preset` is marked `*` until you restart. This is the only time rockettui writes to
+the config directory. `keymap.toml`, `theme.toml` and the `[open]`, `[notifications]` and
+`[emoji_aliases]` tables are edited by hand.
+
 ```toml
 server_url = "https://chat.example.com"   # or ROCKETTUI_SERVER_URL
 # user_id = "..."                         # or ROCKETTUI_USER_ID
