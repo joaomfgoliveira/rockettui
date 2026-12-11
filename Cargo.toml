@@ -20,6 +20,7 @@ textwrap = "0.16"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 toml = { version = "1.2.1", default-features = false, features = ["parse", "std"] }
+toml_edit = { version = "0.23", default-features = false, features = ["parse", "display"] }
 unicode-segmentation = "1"
 unicode-width = "0.2"
 

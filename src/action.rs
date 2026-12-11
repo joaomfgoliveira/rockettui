@@ -358,6 +358,13 @@ pub enum Action {
     /// The room info banner's saved flag was read (`Effect::LoadRoomInfoFlag`): `false` when the
     /// file was missing or unusable.
     RoomInfoFlagLoaded(bool),
+    /// `config.toml` was written with one setting changed (`Effect::SaveSetting`): the settings
+    /// the new file gives, or why nothing was written. The text holds a key and a validator
+    /// message, never a line of the file.
+    SettingSaved {
+        key: &'static str,
+        result: Result<Box<crate::config::Settings>, String>,
+    },
     /// The image of a custom emoji was fetched and decoded (`Effect::FetchEmojiImage`).
     EmojiImageReady {
         emoji: crate::effect::EmojiRef,
@@ -721,6 +728,9 @@ impl std::fmt::Debug for Action {
             Action::SiteUrlFailed => write!(f, "SiteUrlFailed"),
             Action::RecentsLoaded(recents) => write!(f, "RecentsLoaded({recents:?})"),
             Action::RoomInfoFlagLoaded(on) => write!(f, "RoomInfoFlagLoaded({on})"),
+            Action::SettingSaved { key, result } => {
+                write!(f, "SettingSaved({key}, ok: {})", result.is_ok())
+            }
             Action::EmojiImageReady { emoji, image } => {
                 write!(f, "EmojiImageReady({emoji:?}, {image:?})")
             }

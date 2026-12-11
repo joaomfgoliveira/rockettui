@@ -35,6 +35,7 @@ pub mod results;
 pub mod room_info;
 pub mod search;
 pub mod send;
+pub mod settings_page;
 pub mod sidebar;
 pub mod switcher;
 pub mod thread;
@@ -255,6 +256,11 @@ pub struct App {
     /// The help overlay, when open: its scroll offset in lines. Not a mode (the badge keeps
     /// showing the real one); the reducer checks it before the keymap, like `confirm`.
     pub help: Option<usize>,
+    /// The settings page (`app::settings_page`), when open. Like `help` it is a state, not a mode.
+    pub settings_page: Option<settings_page::SettingsPage>,
+    /// Restart-only settings saved since start, with the value written: shown on the page as
+    /// "restart to apply" until the app is restarted.
+    pub settings_restart: Vec<(&'static str, String)>,
     /// The context popup (`app::context`), when open. Like `help` it is a state, not a mode; its
     /// content is recomputed from the app on every draw.
     pub context: bool,
@@ -405,6 +411,8 @@ impl App {
             editing: None,
             confirm: None,
             help: None,
+            settings_page: None,
+            settings_restart: Vec::new(),
             context: false,
             reactions_popup: None,
             image_view: None,

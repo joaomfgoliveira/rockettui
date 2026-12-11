@@ -1,0 +1,27 @@
+---
+source: src/ui/settings_page.rs
+expression: out
+---
+┏ Rooms ━━━━━━━━━━━━━━━━━━━┓┌ Settings (Esc to close) ─────────────────────────┐
+┃  Unread                  ┃│> sidebar_width             28                    │
+┃>  # general              ┃│  message_layout            compact               │
+┃   & dev-team             ┃│  timestamp_format          %H:%M                 │
+┃     alice                ┃│  message_grouping_seconds  180                   │
+┃  Folders                 ┃│  history_size              50                    │
+┃  ▾ Work (1)              ┃│  follow_on_send            always                │
+┃    ~ design-review       ┃│  mark_read_delay_ms        1500                  │
+┃    + platform            ┃│  key_timeout_ms            1000                  │
+┃  ▾ People (1)            ┃│  link_preview              compact               │
+┃  Recent                  ┃│  author_presence           true                  │
+┃   # random               ┃│  inline_images             true                  │
+┃   & secrets [e2e]        ┃│  image_max_rows            12                    │
+┃   # quiet                ┃│  animate_images            true                  │
+┃                          ┃│  inline_video              true                  │
+┃                          ┃│columns of the room list                          │
+┃                          ┃│allowed: 10-60, default 28                        │
+┃                          ┃│sidebar_width: must be between 10 and 60          │
+┃                          ┃└──────────────────────────────────────────────────┘
+┃                          ┃┌ Input ───────────────────────────────────────────┐
+┃                          ┃│press i to write                                  │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────┘
+ NORMAL  -

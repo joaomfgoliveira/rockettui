@@ -1,0 +1,19 @@
+---
+source: src/ui/settings_page.rs
+expression: out
+---
+┏ Rooms ━━━━━━━━━━━━━━━━━━━┓┌ Settings ┐
+┃  Unread                  ┃│  image_ma│
+┃>  # general              ┃│  animate_│
+┃   & dev-team             ┃│  inline_v│
+┃     alice                ┃│  keymap_p│
+┃  Folders                 ┃│  ffmpeg  │
+┃  ▾ Work (1)              ┃│> ffprobe │
+┃    ~ design-review       ┃│program th│
+┃    + platform            ┃│allowed: t│
+┃  ▾ People (1)            ┃│          │
+┃  Recent                  ┃└──────────┘
+┃   # random               ┃┌ Input ───┐
+┃   & secrets [e2e]        ┃│press i to│
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────┘
+ NORMAL  -

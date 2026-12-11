@@ -27,6 +27,7 @@ pub mod reactions;
 pub mod results;
 pub mod room_info;
 pub mod sanitize;
+pub mod settings_page;
 pub mod sidebar;
 pub mod status;
 pub mod switcher;
@@ -80,6 +81,7 @@ pub fn view(frame: &mut Frame, app: &App) {
     }
     results::render(frame, areas.messages, app);
     help::render(frame, areas.messages, app);
+    settings_page::render(frame, areas.messages, app);
     context::render(frame, &areas, app);
     reactions::render(frame, &areas, app);
     picker::render(frame, &areas, app);

@@ -44,6 +44,11 @@ pub const COMMANDS: &[CommandDef] = &[
         run: cmd_help,
     },
     CommandDef {
+        names: &["settings"],
+        desc: "change settings and save them to config.toml",
+        run: cmd_settings,
+    },
+    CommandDef {
         names: &["markdown", "md"],
         desc: "show how to write bold, italic, code and links",
         run: cmd_markdown,
@@ -103,6 +108,12 @@ pub fn cmd_reconnect(app: &mut App, _args: &[&str], _rest: &str) -> Result<(), S
 /// `:help`: open the help overlay (the app is already back in Normal mode).
 pub fn cmd_help(app: &mut App, _args: &[&str], _rest: &str) -> Result<(), String> {
     app.help = Some(0);
+    Ok(())
+}
+
+/// `:settings`: open the settings page.
+pub fn cmd_settings(app: &mut App, _args: &[&str], _rest: &str) -> Result<(), String> {
+    crate::app::settings_page::open(app);
     Ok(())
 }
 
