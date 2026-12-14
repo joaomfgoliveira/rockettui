@@ -3,22 +3,22 @@ source: src/ui/help.rs
 expression: out
 ---
 ┏ Rooms ━━━━━━━━━━━━━━━━━━━┓┌ Help (q to close) ───────────────────────────────┐
-┃  Unread                  ┃│let x = 1;                                        │
-┃>  # general              ┃│```                                               │
-┃   & dev-team             ┃│| Item | Qty |               ┌───────┬─────┐      │
-┃     alice                ┃│|:-----|----:|               │ Item  │ Qty │      │
-┃  Folders                 ┃│| apple | 3 |                ├───────┼─────┤      │
-┃  ▾ Work (1)              ┃│                             │ apple │   3 │      │
-┃    ~ design-review       ┃│                             └───────┴─────┘      │
-┃    + platform            ┃│                                                  │
-┃  ▾ People (1)            ┃│Commands                                          │
-┃  Recent                  ┃│:q :quit           quit (warns once if messages ar│
-┃   # random               ┃│:q! :quit!         quit at once                   │
-┃   & secrets [e2e]        ┃│:reconnect :retry  reload rooms and restart the li│
-┃   # quiet                ┃│:reload            reload the open room's newest m│
-┃                          ┃│:search            search the open room on the ser│
+┃  Unread                  ┃│```                                               │
+┃>  # general              ┃│| Item | Qty |               ┌───────┬─────┐      │
+┃   & dev-team             ┃│|:-----|----:|               │ Item  │ Qty │      │
+┃     alice                ┃│| apple | 3 |                ├───────┼─────┤      │
+┃  Folders                 ┃│                             │ apple │   3 │      │
+┃  ▾ Work (1)              ┃│                             └───────┴─────┘      │
+┃    ~ design-review       ┃│                                                  │
+┃    + platform            ┃│Commands                                          │
+┃  ▾ People (1)            ┃│:q :quit           quit (warns once if messages ar│
+┃  Recent                  ┃│:q! :quit!         quit at once                   │
+┃   # random               ┃│:reconnect :retry  reload rooms and restart the li│
+┃   & secrets [e2e]        ┃│:reload            reload the open room's newest m│
+┃   # quiet                ┃│:search            search the open room on the ser│
 ┃                          ┃│:help              show this help                 │
 ┃                          ┃│:settings          change settings and save them t│
+┃                          ┃│:keymap            change key bindings and save th│
 ┃                          ┃│:markdown :md      show how to write bold, italic,│
 ┃                          ┃└──────────────────────────────────────────────────┘
 ┃                          ┃┌ Input ───────────────────────────────────────────┐

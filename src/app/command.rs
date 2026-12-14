@@ -49,6 +49,11 @@ pub const COMMANDS: &[CommandDef] = &[
         run: cmd_settings,
     },
     CommandDef {
+        names: &["keymap"],
+        desc: "change key bindings and save them to keymap.toml",
+        run: cmd_keymap,
+    },
+    CommandDef {
         names: &["markdown", "md"],
         desc: "show how to write bold, italic, code and links",
         run: cmd_markdown,
@@ -114,6 +119,12 @@ pub fn cmd_help(app: &mut App, _args: &[&str], _rest: &str) -> Result<(), String
 /// `:settings`: open the settings page.
 pub fn cmd_settings(app: &mut App, _args: &[&str], _rest: &str) -> Result<(), String> {
     crate::app::settings_page::open(app);
+    Ok(())
+}
+
+/// `:keymap`: open the keymap page.
+pub fn cmd_keymap(app: &mut App, _args: &[&str], _rest: &str) -> Result<(), String> {
+    crate::app::keymap_page::open(app);
     Ok(())
 }
 

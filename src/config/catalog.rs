@@ -165,7 +165,7 @@ pub const CATALOG: &[Descriptor] = &[
     Descriptor {
         key: "keymap_preset",
         kind: Kind::Choice(&["vim", "vim-extras"]),
-        apply: Apply::Restart,
+        apply: Apply::Live,
         default: "vim",
         note: "the built-in key bindings",
     },

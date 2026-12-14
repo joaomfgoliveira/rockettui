@@ -172,9 +172,13 @@ fn save(app: &mut App, key: &'static str, value: SettingValue) {
 
 /// The answer of `Effect::SaveSetting`.
 pub fn on_saved(app: &mut App, key: &'static str, result: Result<Settings, String>) {
-    let Some(descriptor) = catalog::find(key) else {
-        return;
-    };
+    if let Some(descriptor) = catalog::find(key) {
+        apply_saved(app, descriptor, result);
+    }
+}
+
+fn apply_saved(app: &mut App, descriptor: &Descriptor, result: Result<Settings, String>) {
+    let key = descriptor.key;
     match result {
         Ok(saved) => {
             match descriptor.apply {
@@ -422,6 +426,15 @@ mod tests {
         );
     }
 
+    /// No setting is restart-only today, so the machinery is tried with a row that says it is.
+    const RESTART_ROW: Descriptor = Descriptor {
+        key: "keymap_preset",
+        kind: Kind::Choice(&["vim", "vim-extras"]),
+        apply: Apply::Restart,
+        default: "vim",
+        note: "",
+    };
+
     #[test]
     fn a_restart_only_setting_is_saved_and_marked() {
         let mut app = open_at("keymap_preset");
@@ -429,14 +442,13 @@ mod tests {
             keymap_preset: crate::config::settings::KeymapPreset::VimExtras,
             ..Settings::default()
         };
-        update(&mut app, saved("keymap_preset", new));
+        apply_saved(&mut app, &RESTART_ROW, Ok(new));
         assert_eq!(
             app.settings.keymap_preset,
             Settings::default().keymap_preset
         );
-        let d = catalog::find("keymap_preset").unwrap();
-        assert!(awaits_restart(&app, d));
-        assert_eq!(shown_value(&app, d), "vim-extras");
+        assert!(awaits_restart(&app, &RESTART_ROW));
+        assert_eq!(shown_value(&app, &RESTART_ROW), "vim-extras");
         // Cycling on from the saved value starts at the saved value, not the running one.
         press(&mut app, "l");
         assert_eq!(
@@ -446,8 +458,27 @@ mod tests {
                 value: SettingValue::Text("vim".into())
             }]
         );
-        update(&mut app, saved("keymap_preset", Settings::default()));
-        assert!(!awaits_restart(&app, d), "back at the running value");
+        apply_saved(&mut app, &RESTART_ROW, Ok(Settings::default()));
+        assert!(
+            !awaits_restart(&app, &RESTART_ROW),
+            "back at the running value"
+        );
+    }
+
+    #[test]
+    fn the_preset_is_live_and_not_marked() {
+        let mut app = open_at("keymap_preset");
+        let new = Settings {
+            keymap_preset: crate::config::settings::KeymapPreset::VimExtras,
+            ..Settings::default()
+        };
+        update(&mut app, saved("keymap_preset", new));
+        assert_eq!(
+            app.settings.keymap_preset,
+            crate::config::settings::KeymapPreset::VimExtras
+        );
+        let d = catalog::find("keymap_preset").unwrap();
+        assert!(!awaits_restart(&app, d));
     }
 
     #[test]

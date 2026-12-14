@@ -107,6 +107,11 @@ fn reduce(app: &mut App, action: Action) {
             {
                 return;
             }
+            // An open keymap page takes every key (see `app::keymap_page`).
+            if app.keymap_page.is_some() {
+                crate::app::keymap_page::key(app, chord);
+                return;
+            }
             // An open settings page takes every key (see `app::settings_page`).
             if app.settings_page.is_some() {
                 crate::app::settings_page::key(app, chord);
@@ -143,6 +148,11 @@ fn reduce(app: &mut App, action: Action) {
             dispatch(app, outcome);
         }
         Action::KeyTimeout => {
+            // The pause that ends a recording on the keymap page.
+            if app.keymap_page.is_some() {
+                crate::app::keymap_page::on_timeout(app);
+                return;
+            }
             if app.search_prompt.is_some()
                 || app.context
                 || app.reactions_popup.is_some()
@@ -285,6 +295,7 @@ fn reduce(app: &mut App, action: Action) {
         Action::SiteUrlLoaded(url) => quote::on_site_url(app, Some(url)),
         Action::SiteUrlFailed => quote::on_site_url(app, None),
         Action::RecentsLoaded(loaded) => app.emoji_recents.merge_loaded(loaded),
+        Action::KeymapSaved { result } => crate::app::keymap_page::on_saved(app, result),
         Action::SettingSaved { key, result } => {
             crate::app::settings_page::on_saved(app, key, result.map(|s| *s));
         }

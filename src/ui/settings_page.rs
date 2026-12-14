@@ -132,7 +132,6 @@ fn allowed_line<'a>(app: &App, d: &Descriptor) -> Line<'a> {
 mod tests {
     use crate::action::Action;
     use crate::app::update::update;
-    use crate::config::Settings;
     use crate::test_util::{app_80x24, press, render_to_string};
 
     #[test]
@@ -179,17 +178,9 @@ mod tests {
             .position(|d| d.key == "keymap_preset")
             .unwrap();
         app.settings_page.as_mut().unwrap().cursor = i;
-        let new = Settings {
-            keymap_preset: crate::config::settings::KeymapPreset::VimExtras,
-            ..Settings::default()
-        };
-        update(
-            &mut app,
-            Action::SettingSaved {
-                key: "keymap_preset",
-                result: Ok(Box::new(new)),
-            },
-        );
+        // Nothing is restart-only today, so mark the row as a save of such a setting would.
+        app.settings_restart
+            .push(("keymap_preset", "vim-extras".to_string()));
         let out = render_to_string(&app, 80, 24);
         assert!(out.contains("vim-extras *"), "{out}");
         assert!(out.contains("* saved, restart to apply"), "{out}");

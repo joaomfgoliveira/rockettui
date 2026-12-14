@@ -1,7 +1,8 @@
 //! Saving one setting back to `config.toml` (the `settings-page` and `configuration` specs).
 //!
-//! The only code that writes a config file, and only called for an explicit save from the settings
-//! page. `config.toml` may hold the token, so:
+//! With `keymap_edit` the only code that writes a config file, and only called for an explicit save
+//! from the settings page (this module) or the keymap page (`keymap_edit`, which shares
+//! `write_atomic`). `config.toml` may hold the token, so:
 //! - the text is edited with `toml_edit`, which keeps every other line, comment and key as it was;
 //! - the new text is checked with the loader's own validators before anything is replaced;
 //! - the file is replaced atomically, from a temp file that is mode 0600 from its first byte;
@@ -29,7 +30,7 @@ pub enum SettingValue {
 pub struct SaveError(String);
 
 impl SaveError {
-    fn new(message: impl Into<String>) -> Self {
+    pub(super) fn new(message: impl Into<String>) -> Self {
         SaveError(message.into())
     }
 
@@ -95,7 +96,7 @@ pub fn validate(text: &str) -> Result<Settings, SaveError> {
     Ok(parsed)
 }
 
-fn first_error(problems: &[super::Problem]) -> SaveError {
+pub(super) fn first_error(problems: &[super::Problem]) -> SaveError {
     let problem = problems.iter().find(|p| p.severity == Severity::Error);
     let Some(problem) = problem else {
         return SaveError::new("config.toml is not valid");
@@ -121,25 +122,32 @@ pub fn save_setting(dir: &Path, key: &str, value: &SettingValue) -> Result<Setti
     }
     let text = edited_text(current.as_deref(), key, value)?;
     let parsed = validate(&text)?;
-    write_atomic(dir, &text)
+    if key == "keymap_preset" {
+        // The preset also builds the keymap, so the user's rows must still work on it.
+        let rows = super::keymap_edit::read_keymap_text(dir)?;
+        super::keymap_edit::build_checked(parsed.keymap_preset, rows.as_deref()).map_err(|e| {
+            SaveError::new(format!("keymap.toml does not work with that preset ({e})"))
+        })?;
+    }
+    write_atomic(dir, ConfigFile::Config, &text)
         .map_err(|e| SaveError::new(format!("cannot write config.toml ({})", e.kind())))?;
     Ok(parsed)
 }
 
 #[cfg(unix)]
-fn write_atomic(dir: &Path, text: &str) -> std::io::Result<()> {
+pub(super) fn write_atomic(dir: &Path, file: ConfigFile, text: &str) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
     std::fs::create_dir_all(dir)?;
-    let path = dir.join(ConfigFile::Config.file_name());
+    let path = dir.join(file.file_name());
     // Replace the file a symlink points at, not the link.
     let target = std::fs::canonicalize(&path).unwrap_or(path);
     let parent = target.parent().unwrap_or(dir);
     let existing_mode = std::fs::metadata(&target)
         .ok()
         .map(|m| m.permissions().mode() & 0o7777);
-    let temp = parent.join(format!(".config.toml.tmp-{}", std::process::id()));
+    let temp = parent.join(format!(".{}.tmp-{}", file.file_name(), std::process::id()));
     let _ = std::fs::remove_file(&temp);
     let result = (|| {
         // 0600 from the first byte: the token is never readable by others, not even briefly.
@@ -162,10 +170,10 @@ fn write_atomic(dir: &Path, text: &str) -> std::io::Result<()> {
 }
 
 #[cfg(not(unix))]
-fn write_atomic(dir: &Path, text: &str) -> std::io::Result<()> {
+pub(super) fn write_atomic(dir: &Path, file: ConfigFile, text: &str) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
-    let path = dir.join(ConfigFile::Config.file_name());
-    let temp = dir.join(".config.toml.tmp");
+    let path = dir.join(file.file_name());
+    let temp = dir.join(format!(".{}.tmp", file.file_name()));
     std::fs::write(&temp, text)?;
     std::fs::rename(&temp, &path)
 }
@@ -311,6 +319,47 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(dir.join("real.toml")).unwrap(),
             "history_size = 9\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_preset_that_breaks_the_users_keymap_is_refused_and_nothing_is_written() {
+        // The keymap is built with the new preset before anything is written; a file that cannot
+        // be built stops the save.
+        let dir = temp_config_dir(
+            "write-preset",
+            &[
+                ("config.toml", "history_size = 5\n"),
+                ("keymap.toml", "[normal]\n\"<Bogus>\" = \"move_down\"\n"),
+            ],
+        );
+        let err = save_setting(
+            &dir,
+            "keymap_preset",
+            &SettingValue::Text("vim-extras".into()),
+        )
+        .unwrap_err();
+        assert!(err.message().contains("keymap.toml"), "{err}");
+        assert_eq!(read(&dir), "history_size = 5\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_preset_that_works_with_the_users_keymap_is_saved() {
+        let dir = temp_config_dir(
+            "write-preset-ok",
+            &[("keymap.toml", "[normal]\n\"<C-n>\" = \"move_down\"\n")],
+        );
+        let settings = save_setting(
+            &dir,
+            "keymap_preset",
+            &SettingValue::Text("vim-extras".into()),
+        )
+        .unwrap();
+        assert_eq!(
+            settings.keymap_preset,
+            crate::config::settings::KeymapPreset::VimExtras
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

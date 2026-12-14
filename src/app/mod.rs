@@ -20,6 +20,7 @@ pub mod history;
 pub mod image_view;
 pub mod input_buf;
 pub mod jump;
+pub mod keymap_page;
 pub mod links;
 pub mod mention;
 pub mod messages;
@@ -258,6 +259,9 @@ pub struct App {
     pub help: Option<usize>,
     /// The settings page (`app::settings_page`), when open. Like `help` it is a state, not a mode.
     pub settings_page: Option<settings_page::SettingsPage>,
+    /// The keymap page (`app::keymap_page`), when open. A state, not a mode. Its `Debug` is
+    /// redacting like `Chord`'s: it holds keys the user is recording.
+    pub keymap_page: Option<keymap_page::KeymapPage>,
     /// Restart-only settings saved since start, with the value written: shown on the page as
     /// "restart to apply" until the app is restarted.
     pub settings_restart: Vec<(&'static str, String)>,
@@ -412,6 +416,7 @@ impl App {
             confirm: None,
             help: None,
             settings_page: None,
+            keymap_page: None,
             settings_restart: Vec::new(),
             context: false,
             reactions_popup: None,
@@ -781,7 +786,7 @@ impl App {
 
     /// True while a count or the start of a key sequence is waiting for more keys.
     pub fn keys_pending(&self) -> bool {
-        self.matcher.is_pending()
+        self.matcher.is_pending() || keymap_page::recording_pending(self)
     }
 
     /// The pending count and keys in Vim notation, empty when nothing is pending.

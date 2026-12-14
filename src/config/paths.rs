@@ -1,6 +1,7 @@
 //! Where the config files live and how they are read. This module only reads: nothing under the
-//! config directory is created, written, chmodded or deleted here (CONF-01). The one writer is
-//! `config::write`, and it runs only for an explicit save from the settings page.
+//! config directory is created, written, chmodded or deleted here (CONF-01). The writers are
+//! `config::write` and `config::keymap_edit`, and they run only for an explicit save from the
+//! settings page or the keymap page.
 
 use super::Sources;
 use super::diag::{ConfigFile, Problem, Severity};
