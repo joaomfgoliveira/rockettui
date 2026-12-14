@@ -138,11 +138,7 @@ pub fn open(app: &mut App) {
 /// What the picker shows now, or `None` when it is closed or its message has nothing left to press.
 pub fn view(app: &App) -> Option<View> {
     let picker = app.app_action_picker.as_ref()?;
-    let message = app
-        .messages
-        .get(&picker.room)?
-        .iter()
-        .find(|m| m.id == picker.id)?;
+    let message = crate::app::thread::held_message(app, &picker.room, &picker.id)?;
     let rows = pressable(message);
     if rows.is_empty() {
         return None;
