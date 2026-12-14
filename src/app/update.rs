@@ -309,6 +309,9 @@ fn reduce(app: &mut App, action: Action) {
                 crate::app::settings_page::on_saved(app, key, result.map(|s| *s));
             }
         }
+        Action::ConfigFilesChanged => crate::app::config_reload::on_files_changed(app),
+        Action::ConfigReloaded(reloaded) => crate::app::config_reload::on_reloaded(app, *reloaded),
+        Action::ConfigReloadFailed(failure) => crate::app::config_reload::on_failed(app, &failure),
         Action::RoomInfoFlagLoaded(on) => room_info::on_flag_loaded(app, on),
         Action::EmojiImageReady { emoji, image } => emoji::on_image_ready(app, emoji, image),
         Action::EmojiImageFailed(emoji) => emoji::on_image_failed(app, emoji),

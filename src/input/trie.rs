@@ -3,6 +3,7 @@
 use crate::input::key::Chord;
 use std::collections::HashMap;
 
+#[derive(Clone, PartialEq)]
 struct Node<A> {
     value: Option<A>,
     children: HashMap<Chord, Node<A>>,
@@ -30,6 +31,7 @@ pub enum Lookup<'a, A> {
 }
 
 /// Maps chord sequences to values of type `A`.
+#[derive(Clone, PartialEq)]
 pub struct Trie<A> {
     root: Node<A>,
 }

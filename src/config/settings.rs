@@ -147,6 +147,9 @@ pub struct Settings {
     /// config.toml key `inline_video`: draw video attachments in a box (and fetch small ones for
     /// their poster) where the terminal can show images. On by default.
     pub inline_video: bool,
+    /// config.toml key `auto_reload`: reload the config files when one changes on disk (the
+    /// `config-reload` spec). On by default; `:reload` works either way.
+    pub auto_reload: bool,
     /// config.toml key `ffmpeg`: the program that makes posters and decodes video frames.
     pub ffmpeg: String,
     /// config.toml key `ffprobe`: the program that reads a video's length.
@@ -334,6 +337,7 @@ impl Default for Settings {
             animate_images: true,
             image_max_rows: DEFAULT_IMAGE_MAX_ROWS,
             inline_video: true,
+            auto_reload: true,
             ffmpeg: DEFAULT_FFMPEG.to_string(),
             ffprobe: DEFAULT_FFPROBE.to_string(),
             emoji_aliases: HashMap::new(),
@@ -360,6 +364,7 @@ const KNOWN_KEYS: &[&str] = &[
     "animate_images",
     "image_max_rows",
     "inline_video",
+    "auto_reload",
     "ffmpeg",
     "ffprobe",
     "theme",
@@ -507,6 +512,11 @@ pub fn parse(src: Option<&str>, out: &mut Vec<Problem>) -> Settings {
         && let Some(on) = reader.boolean(value, "inline_video")
     {
         settings.inline_video = on;
+    }
+    if let Some(value) = table.get("auto_reload")
+        && let Some(on) = reader.boolean(value, "auto_reload")
+    {
+        settings.auto_reload = on;
     }
     if let Some(value) = table.get("ffmpeg")
         && let Some(name) = program_name(&mut reader, value, "ffmpeg")
@@ -1366,6 +1376,18 @@ mod tests {
         let (settings, out) = errors_of("ffprobe = \"/opt/ffprobe\"\n");
         assert!(out.is_empty() && settings.ffprobe == "/opt/ffprobe");
         assert_eq!(settings.ffmpeg, "ffmpeg");
+    }
+
+    #[test]
+    fn auto_reload_setting() {
+        let (settings, out) = errors_of("");
+        assert!(out.is_empty() && settings.auto_reload, "on by default");
+        let (settings, out) = errors_of("auto_reload = false\n");
+        assert!(out.is_empty() && !settings.auto_reload);
+        let (settings, out) = errors_of("auto_reload = \"yes\"\n");
+        assert!(settings.auto_reload, "an invalid value keeps the default");
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].key.as_deref(), Some("auto_reload"));
     }
 
     #[test]

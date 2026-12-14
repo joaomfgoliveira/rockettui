@@ -9,6 +9,7 @@ pub mod attachments;
 pub mod channels;
 pub mod clipboard;
 pub mod command;
+pub mod config_reload;
 pub mod context;
 pub mod edit;
 pub mod emoji;
@@ -273,6 +274,9 @@ pub struct App {
     /// Restart-only settings saved since start, with the value written: shown on the page as
     /// "restart to apply" until the app is restarted.
     pub settings_restart: Vec<(&'static str, String)>,
+    /// The config that was running before the last successful reload, for `:reload undo`
+    /// (`app::config_reload`). One step; a failed reload leaves it alone.
+    pub previous_config: Option<crate::config::Reloaded>,
     /// The context popup (`app::context`), when open. Like `help` it is a state, not a mode; its
     /// content is recomputed from the app on every draw.
     pub context: bool,
@@ -431,6 +435,7 @@ impl App {
             gallery: config.gallery,
             keymap_page: None,
             settings_restart: Vec::new(),
+            previous_config: None,
             context: false,
             reactions_popup: None,
             image_view: None,

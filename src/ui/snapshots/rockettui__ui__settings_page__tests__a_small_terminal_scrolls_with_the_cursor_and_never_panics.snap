@@ -3,9 +3,9 @@ source: src/ui/settings_page.rs
 expression: out
 ---
 ┏ Rooms ━━━━━━━━━━━━━━━━━━━┓┌ Settings ┐
-┃  Unread                  ┃│  image_ma│
-┃>  # general              ┃│  animate_│
-┃   & dev-team             ┃│  inline_v│
+┃  Unread                  ┃│  animate_│
+┃>  # general              ┃│  inline_v│
+┃   & dev-team             ┃│  auto_rel│
 ┃     alice                ┃│  keymap_p│
 ┃  Folders                 ┃│  ffmpeg  │
 ┃  ▾ Work (1)              ┃│> ffprobe │

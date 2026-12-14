@@ -8,6 +8,7 @@ use crate::input::key::{Chord, ParseError, parse_keys};
 use crate::input::trie::{Lookup, Trie};
 
 /// One key-sequence trie per mode. All three modes always exist, possibly empty.
+#[derive(Clone, PartialEq)]
 pub struct Keymap {
     normal: Trie<Action>,
     insert: Trie<Action>,

@@ -53,6 +53,12 @@ pub const MAX_CONFIG_BYTES: u64 = 1_048_576;
 /// it being read (not a regular file, over 1 MiB, not UTF-8, an IO error) is an error and also
 /// `None`. The metadata check runs first so a FIFO or device is never opened (T-02-03).
 pub fn read_source(dir: &Path, file: ConfigFile, out: &mut Vec<Problem>) -> Option<String> {
+    let text = read_source_text(dir, file, out);
+    super::seen::note_read(dir, file, text.as_deref());
+    text
+}
+
+fn read_source_text(dir: &Path, file: ConfigFile, out: &mut Vec<Problem>) -> Option<String> {
     let path = dir.join(file.file_name());
     let meta = match fs::metadata(&path) {
         Ok(meta) => meta,

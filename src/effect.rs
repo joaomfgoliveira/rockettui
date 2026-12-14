@@ -422,6 +422,10 @@ pub enum Effect {
         key: &'static str,
         value: crate::config::write::SettingValue,
     },
+    /// Read `config.toml`, `keymap.toml` and `theme.toml` again and check them with the loader
+    /// (`config::reload`). Answers `Action::ConfigReloaded` or `Action::ConfigReloadFailed`.
+    /// Needs no server, and reads no connection variable.
+    ReloadConfig,
     /// Apply a change of one action's keys to `keymap.toml` (`config::keymap_edit`). Answers
     /// `Action::KeymapSaved`. Needs no server. Only the keymap page starts it.
     SaveKeymapEdit {
@@ -520,6 +524,22 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
             let _ = tokio::task::spawn_blocking(move || save_room_info_flag(dir.as_deref(), flag))
                 .await;
             return Vec::new();
+        }
+        Effect::ReloadConfig => {
+            let dir = crate::config::paths::config_dir(
+                std::env::var_os("XDG_CONFIG_HOME"),
+                std::env::var_os("HOME"),
+            );
+            return vec![
+                tokio::task::spawn_blocking(move || reload_config(dir.as_deref()))
+                    .await
+                    .unwrap_or_else(|_| {
+                        Action::ConfigReloadFailed(crate::config::ReloadFailure {
+                            first: "the reload did not finish".to_string(),
+                            more: 0,
+                        })
+                    }),
+            ];
         }
         Effect::SaveSetting { key, value } => {
             let (result, keymap) = tokio::task::spawn_blocking(move || {
@@ -678,6 +698,7 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
                 },
                 // Handled before the client was looked at.
                 Effect::SaveSetting { .. }
+                | Effect::ReloadConfig
                 | Effect::SaveKeymapEdit { .. }
                 | Effect::OpenFile { .. }
                 | Effect::ChooseFiles { .. }
@@ -1029,6 +1050,7 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
         | Effect::LoadRoomInfoFlag
         | Effect::SaveRoomInfoFlag(_)
         | Effect::SaveSetting { .. }
+        | Effect::ReloadConfig
         | Effect::SaveKeymapEdit { .. }
         | Effect::OpenFile { .. }
         | Effect::ChooseFiles { .. }
@@ -1311,6 +1333,14 @@ const RECENTS_FILE: &str = "emoji-recents";
 /// Read the state file in `dir`. A missing, unreadable, oversized, not-UTF-8 or malformed file is
 /// an empty state, never an error, and nothing from it is logged. A file that is not a regular
 /// file is never opened.
+/// `Effect::ReloadConfig` for the files of `dir`: the answer action.
+pub fn reload_config(dir: Option<&std::path::Path>) -> Action {
+    match crate::config::reload(dir) {
+        Ok(reloaded) => Action::ConfigReloaded(Box::new(reloaded)),
+        Err(failure) => Action::ConfigReloadFailed(failure),
+    }
+}
+
 pub fn load_recents(dir: Option<&std::path::Path>) -> crate::app::emoji_recents::Recents {
     use crate::app::emoji_recents::{MAX_FILE_BYTES, Recents};
     use std::io::Read;
@@ -1597,6 +1627,29 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     const HISTORY: &str = include_str!("api/fixtures/history.json");
+
+    #[test]
+    fn reload_answers_for_good_and_bad_files() {
+        let good = crate::test_util::temp_config_dir(
+            "effect-reload-good",
+            &[("config.toml", "sidebar_width = 33\n")],
+        );
+        match reload_config(Some(&good)) {
+            Action::ConfigReloaded(reloaded) => assert_eq!(reloaded.settings.sidebar_width, 33),
+            other => panic!("expected ConfigReloaded, got {other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&good);
+        let bad = crate::test_util::temp_config_dir(
+            "effect-reload-bad",
+            &[("config.toml", "sidebar_width = 99\n")],
+        );
+        assert!(matches!(
+            reload_config(Some(&bad)),
+            Action::ConfigReloadFailed(_)
+        ));
+        let _ = std::fs::remove_dir_all(&bad);
+        assert!(matches!(reload_config(None), Action::ConfigReloaded(_)));
+    }
 
     fn client_for(server: &MockServer) -> Client {
         let env = |v: &str| EnvValue::Set(Secret::new(v.to_string()));

@@ -163,6 +163,13 @@ pub const CATALOG: &[Descriptor] = &[
         note: "draw video attachments in a box",
     },
     Descriptor {
+        key: "auto_reload",
+        kind: Kind::Bool,
+        apply: Apply::Live,
+        default: "true",
+        note: "reload the config files when one changes on disk",
+    },
+    Descriptor {
         key: "keymap_preset",
         kind: Kind::Choice(&["vim", "vim-extras"]),
         apply: Apply::Live,
@@ -220,6 +227,7 @@ pub fn display_value(settings: &Settings, key: &str) -> String {
         "image_max_rows" => settings.image_max_rows.to_string(),
         "animate_images" => settings.animate_images.to_string(),
         "inline_video" => settings.inline_video.to_string(),
+        "auto_reload" => settings.auto_reload.to_string(),
         "keymap_preset" => match settings.keymap_preset {
             KeymapPreset::Vim => "vim",
             KeymapPreset::VimExtras => "vim-extras",
@@ -249,6 +257,7 @@ pub fn copy_value(from: &Settings, to: &mut Settings, key: &str) {
         "image_max_rows" => to.image_max_rows = from.image_max_rows,
         "animate_images" => to.animate_images = from.animate_images,
         "inline_video" => to.inline_video = from.inline_video,
+        "auto_reload" => to.auto_reload = from.auto_reload,
         "keymap_preset" => to.keymap_preset = from.keymap_preset,
         "ffmpeg" => to.ffmpeg = from.ffmpeg.clone(),
         "ffprobe" => to.ffprobe = from.ffprobe.clone(),

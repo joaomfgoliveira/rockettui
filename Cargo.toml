@@ -12,6 +12,7 @@ emojis = "0.9.1"
 futures = "0.3"
 image = { version = "0.25.10", default-features = false, features = ["png", "gif", "webp", "jpeg", "ico"] }
 libc = "0.2.191"
+notify = "8.2.2"
 ratatui = "0.30"
 reqwest = { version = "0.13", features = ["json", "multipart", "query"] }
 serde = { version = "1.0.229", features = ["derive"] }
@@ -27,3 +28,4 @@ unicode-width = "0.2"
 [dev-dependencies]
 insta = "1"
 wiremock = "0.6"
+tokio = { version = "1", features = ["test-util"] }

@@ -372,6 +372,14 @@ pub enum Action {
         key: &'static str,
         result: Result<Box<crate::config::Settings>, String>,
     },
+    /// A config file changed on disk and stayed quiet for the debounce time (the file watcher).
+    /// Starts a reload when `auto_reload` is on.
+    ConfigFilesChanged,
+    /// The files were read again and are valid (`Effect::ReloadConfig`). Carries no connection.
+    ConfigReloaded(Box<crate::config::Reloaded>),
+    /// The files were read again and are not valid: nothing was changed. The text is the
+    /// loader's own (file, position, key, message), never a line of a file.
+    ConfigReloadFailed(crate::config::ReloadFailure),
     /// The image of a custom emoji was fetched and decoded (`Effect::FetchEmojiImage`).
     EmojiImageReady {
         emoji: crate::effect::EmojiRef,
@@ -740,6 +748,11 @@ impl std::fmt::Debug for Action {
             }
             Action::SettingSaved { key, result } => {
                 write!(f, "SettingSaved({key}, ok: {})", result.is_ok())
+            }
+            Action::ConfigFilesChanged => write!(f, "ConfigFilesChanged"),
+            Action::ConfigReloaded(_) => write!(f, "ConfigReloaded"),
+            Action::ConfigReloadFailed(failure) => {
+                write!(f, "ConfigReloadFailed(+{} more)", failure.more)
             }
             Action::EmojiImageReady { emoji, image } => {
                 write!(f, "EmojiImageReady({emoji:?}, {image:?})")
