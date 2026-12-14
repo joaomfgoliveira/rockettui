@@ -1,0 +1,158 @@
+# Catppuccin Latte (light) for rockettui. Built in: pick it with :theme.
+# Sets accents, borders and the cursor rows; the terminal keeps its own background and text colour.
+
+author_palette = ["#1e66f5", "#8839ef", "#ea76cb", "#40a02b", "#fe640b", "#179299", "#df8e1d", "#7287fd"]
+
+[border.focused]
+fg = "#1e66f5"
+type = "rounded"
+
+[border.unfocused]
+fg = "#9ca0b0"
+type = "plain"
+
+[sidebar.header]
+fg = "#1e66f5"
+modifiers = ["bold"]
+
+[sidebar.folder]
+fg = "#9ca0b0"
+
+[sidebar.unread]
+fg = "#df8e1d"
+modifiers = ["bold"]
+
+[sidebar.mention]
+fg = "#d20f39"
+modifiers = ["bold"]
+
+[sidebar.thread_badge_mention]
+fg = "#d20f39"
+modifiers = ["bold"]
+
+[sidebar.presence_online]
+fg = "#40a02b"
+
+[sidebar.presence_away]
+fg = "#df8e1d"
+
+[sidebar.presence_busy]
+fg = "#d20f39"
+
+[sidebar.presence_offline]
+fg = "#9ca0b0"
+
+[sidebar.cursor]
+fg = "#4c4f69"
+bg = "#ccd0da"
+modifiers = ["bold"]
+
+[sidebar.cursor_unfocused]
+fg = "#4c4f69"
+bg = "#dce0e8"
+modifiers = []
+
+[status.error]
+fg = "#d20f39"
+modifiers = ["bold"]
+
+[status.pending]
+fg = "#df8e1d"
+
+[messages.cursor]
+fg = "#4c4f69"
+bg = "#ccd0da"
+modifiers = []
+
+[messages.cursor_unfocused]
+fg = "#4c4f69"
+bg = "#dce0e8"
+modifiers = []
+
+[messages.time]
+fg = "#9ca0b0"
+
+[messages.notice]
+fg = "#9ca0b0"
+modifiers = ["italic"]
+
+[messages.unread_divider]
+fg = "#d20f39"
+
+[messages.failed]
+fg = "#d20f39"
+
+[messages.mention]
+fg = "#1e66f5"
+
+[messages.mention_self]
+fg = "#df8e1d"
+modifiers = ["bold"]
+
+[messages.mention_group]
+fg = "#fe640b"
+
+[messages.channel]
+fg = "#179299"
+
+[messages.link]
+fg = "#1e66f5"
+modifiers = ["underlined"]
+
+[messages.code]
+fg = "#fe640b"
+
+[messages.heading]
+fg = "#1e66f5"
+modifiers = ["bold"]
+
+[messages.quote]
+fg = "#9ca0b0"
+
+[messages.thread]
+fg = "#8839ef"
+
+[messages.thread_unread]
+fg = "#d20f39"
+
+[search.match]
+fg = "#eff1f5"
+bg = "#df8e1d"
+modifiers = ["bold"]
+
+[help.border]
+fg = "#1e66f5"
+
+[context.border]
+fg = "#1e66f5"
+
+[results.border]
+fg = "#1e66f5"
+
+[reactions.border]
+fg = "#1e66f5"
+
+[picker.border]
+fg = "#1e66f5"
+
+[theme_picker.border]
+fg = "#1e66f5"
+
+[results.selected]
+fg = "#4c4f69"
+bg = "#ccd0da"
+modifiers = ["bold"]
+
+[picker.selected]
+fg = "#4c4f69"
+bg = "#ccd0da"
+modifiers = ["bold"]
+
+[theme_picker.selected]
+fg = "#4c4f69"
+bg = "#ccd0da"
+modifiers = ["bold"]
+
+[theme_picker.current]
+fg = "#40a02b"
+modifiers = ["bold"]

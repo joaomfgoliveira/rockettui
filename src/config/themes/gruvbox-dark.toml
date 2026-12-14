@@ -1,0 +1,151 @@
+# Gruvbox dark for rockettui. Built in: pick it with :theme.
+# Sets accents, borders and the cursor rows; the terminal keeps its own background and text colour.
+
+author_palette = ["#83a598", "#d3869b", "#b8bb26", "#fe8019", "#8ec07c", "#fabd2f", "#fb4934", "#458588"]
+
+[border.focused]
+fg = "#fabd2f"
+type = "rounded"
+
+[border.unfocused]
+fg = "#928374"
+type = "plain"
+
+[sidebar.header]
+fg = "#83a598"
+modifiers = ["bold"]
+
+[sidebar.folder]
+fg = "#928374"
+
+[sidebar.unread]
+fg = "#fabd2f"
+modifiers = ["bold"]
+
+[sidebar.mention]
+fg = "#fb4934"
+modifiers = ["bold"]
+
+[sidebar.thread_badge_mention]
+fg = "#fb4934"
+modifiers = ["bold"]
+
+[sidebar.presence_online]
+fg = "#b8bb26"
+
+[sidebar.presence_away]
+fg = "#fabd2f"
+
+[sidebar.presence_busy]
+fg = "#fb4934"
+
+[sidebar.presence_offline]
+fg = "#928374"
+
+[sidebar.cursor]
+bg = "#504945"
+modifiers = ["bold"]
+
+[sidebar.cursor_unfocused]
+bg = "#3c3836"
+modifiers = []
+
+[status.error]
+fg = "#fb4934"
+modifiers = ["bold"]
+
+[status.pending]
+fg = "#fabd2f"
+
+[messages.cursor]
+bg = "#504945"
+modifiers = []
+
+[messages.cursor_unfocused]
+bg = "#3c3836"
+modifiers = []
+
+[messages.time]
+fg = "#928374"
+
+[messages.notice]
+fg = "#928374"
+modifiers = ["italic"]
+
+[messages.unread_divider]
+fg = "#fb4934"
+
+[messages.failed]
+fg = "#fb4934"
+
+[messages.mention]
+fg = "#83a598"
+
+[messages.mention_self]
+fg = "#fabd2f"
+modifiers = ["bold"]
+
+[messages.mention_group]
+fg = "#fe8019"
+
+[messages.channel]
+fg = "#8ec07c"
+
+[messages.link]
+fg = "#83a598"
+modifiers = ["underlined"]
+
+[messages.code]
+fg = "#fe8019"
+
+[messages.heading]
+fg = "#fabd2f"
+modifiers = ["bold"]
+
+[messages.quote]
+fg = "#928374"
+
+[messages.thread]
+fg = "#d3869b"
+
+[messages.thread_unread]
+fg = "#fb4934"
+
+[search.match]
+fg = "#282828"
+bg = "#fabd2f"
+modifiers = ["bold"]
+
+[help.border]
+fg = "#fabd2f"
+
+[context.border]
+fg = "#fabd2f"
+
+[results.border]
+fg = "#fabd2f"
+
+[reactions.border]
+fg = "#fabd2f"
+
+[picker.border]
+fg = "#fabd2f"
+
+[theme_picker.border]
+fg = "#fabd2f"
+
+[results.selected]
+bg = "#504945"
+modifiers = ["bold"]
+
+[picker.selected]
+bg = "#504945"
+modifiers = ["bold"]
+
+[theme_picker.selected]
+bg = "#504945"
+modifiers = ["bold"]
+
+[theme_picker.current]
+fg = "#b8bb26"
+modifiers = ["bold"]

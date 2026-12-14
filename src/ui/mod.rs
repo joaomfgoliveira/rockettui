@@ -33,6 +33,7 @@ pub mod sidebar;
 pub mod status;
 pub mod switcher;
 pub mod table;
+pub mod theme_picker;
 pub mod thread;
 pub mod thread_list;
 pub mod timefmt;
@@ -83,6 +84,7 @@ pub fn view(frame: &mut Frame, app: &App) {
     results::render(frame, areas.messages, app);
     help::render(frame, areas.messages, app);
     settings_page::render(frame, areas.messages, app);
+    theme_picker::render(frame, areas.messages, app);
     keymap_page::render(frame, areas.messages, app);
     context::render(frame, &areas, app);
     reactions::render(frame, &areas, app);

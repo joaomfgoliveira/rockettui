@@ -72,7 +72,8 @@ move, `Space` (or `l`/`h`) toggles or cycles, `Enter` types a number or text, `E
 is checked the way startup checks the file, then written to `config.toml` (the file is created with
 mode 600 if it is missing; comments and other keys are left as they were). Most settings apply at
 once, `keymap_preset` included. The settings page and the keymap page (see `keymap.toml` below)
-are the only times rockettui writes to the config directory. `theme.toml` and the `[open]`,
+are the only times rockettui writes to the config directory, apart from the theme picker, which
+writes only the `theme` key (see `theme.toml` below). `theme.toml` and the `[open]`,
 `[notifications]` and `[emoji_aliases]` tables are edited by hand.
 
 ```toml
@@ -141,9 +142,23 @@ stay as they were; a missing file is created with mode 600) and applies at once.
 action held moves, and the page says which action lost it. `[video]` and `cmd:` bindings are edited
 by hand.
 
+### Themes
+
+Type `:theme` for a list of ready-made themes: `j`/`k` move and preview each one live, `Enter` keeps
+it and saves the choice as `theme = "<name>"` in `config.toml`, `Esc` puts the previous one back.
+`:theme nord` applies a theme by name. The built-in themes are `catppuccin-latte`,
+`catppuccin-macchiato`, `catppuccin-mocha`, `dracula`, `gruvbox-dark`, `nord`, `solarized-dark` and
+`tokyo-night`. They set accents, borders and the cursor rows, not your terminal's background.
+
+Your own `theme.toml` (below) is the theme named `rockettui`, and the default, so nothing changes
+until you pick another one. rockettui never writes `theme.toml`. To add a theme, put a file in the
+same format at `~/.config/rockettui/themes/<name>.toml` (lowercase letters, digits and `-`); it
+appears in the list. A file with a bad name or value, or the name of a built-in theme, is skipped and
+the picker says why. An unknown `theme` in `config.toml` falls back to `rockettui`.
+
 ### `theme.toml`
 
-Per-element styles grouped by pane, with optional `fg`, `bg` and `modifiers`. Colors are named
+This file is the `rockettui` theme and applies only while that theme is active. Per-element styles grouped by pane, with optional `fg`, `bg` and `modifiers`. Colors are named
 ANSI colors (`cyan`, `light-blue`), a 256-color index or `#rrggbb`.
 
 ```toml

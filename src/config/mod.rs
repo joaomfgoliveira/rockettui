@@ -7,6 +7,7 @@
 pub mod catalog;
 pub mod connection;
 pub mod diag;
+pub mod gallery;
 pub mod keymap;
 pub mod keymap_edit;
 pub mod paths;
@@ -18,6 +19,7 @@ use crate::input::keymap::{Keymap, default_keymap};
 use std::path::Path;
 
 pub use diag::{Problem, Report};
+pub use gallery::Gallery;
 pub use settings::Settings;
 pub use theme::Theme;
 
@@ -25,7 +27,10 @@ pub use theme::Theme;
 pub struct Config {
     pub settings: Settings,
     pub keymap: Keymap,
+    /// The active theme: the gallery entry named by `settings.theme`.
     pub theme: Theme,
+    /// Every theme the user can pick (the `theme-gallery` spec).
+    pub gallery: Gallery,
     /// The validated server URL and credentials, `None` when the environment gave none (the
     /// binary requires them, `load_from_dir` does not). `App` never receives this: the token
     /// goes into `api::Client` and nowhere else.
@@ -42,6 +47,7 @@ impl Default for Config {
             settings: Settings::default(),
             keymap: default_keymap(),
             theme: Theme::default(),
+            gallery: Gallery::default(),
             connection: None,
             warnings: Vec::new(),
         }
@@ -57,6 +63,8 @@ pub struct Sources {
     pub config: Option<String>,
     pub keymap: Option<String>,
     pub theme: Option<String>,
+    /// The files of `themes/`.
+    pub user_themes: Vec<gallery::UserThemeSource>,
     pub read_errors: Vec<Problem>,
     /// The three `ROCKETTUI_*` variables, read once by `load` (the only environment reads).
     pub env: connection::ConnEnv,
@@ -79,6 +87,7 @@ impl std::fmt::Debug for Sources {
             .field("config", &format_args!("{}", size(&self.config)))
             .field("keymap", &format_args!("{}", size(&self.keymap)))
             .field("theme", &format_args!("{}", size(&self.theme)))
+            .field("user_themes", &self.user_themes.len())
             .field("read_errors", &self.read_errors.len())
             .field("env", &self.env)
             .field(
@@ -93,13 +102,31 @@ impl std::fmt::Debug for Sources {
 /// Build a `Config` from file contents. Warnings are kept only when there is also an error (D-03).
 pub fn load_from_sources(sources: &Sources) -> Result<Config, Report> {
     let mut problems = sources.read_errors.clone();
-    let settings = settings::parse(sources.config.as_deref(), &mut problems);
+    let mut settings = settings::parse(sources.config.as_deref(), &mut problems);
     let keymap = keymap::build(
         settings.keymap_preset,
         sources.keymap.as_deref(),
         &mut problems,
     );
-    let theme = theme::parse(sources.theme.as_deref(), &mut problems);
+    let rockettui = theme::parse(sources.theme.as_deref(), &mut problems);
+    let gallery = Gallery::build(rockettui, &sources.user_themes);
+    let mut theme_notices = Vec::new();
+    let theme = match gallery.get(&settings.theme) {
+        Some(entry) => entry.theme.clone(),
+        None => {
+            // An unknown name is cosmetic: say so and use the user's own theme.
+            theme_notices.push(format!(
+                "config.toml: theme \"{}\" does not exist, using rockettui (themes: {})",
+                gallery::echo(&settings.theme),
+                gallery.names().join(", ")
+            ));
+            settings.theme = gallery::DEFAULT_THEME.to_string();
+            gallery
+                .get(gallery::DEFAULT_THEME)
+                .map(|entry| entry.theme.clone())
+                .unwrap_or_default()
+        }
+    };
     let file = connection::parse_file(sources.config.as_deref(), &mut problems);
     let connection = connection::resolve(
         &sources.env,
@@ -107,13 +134,15 @@ pub fn load_from_sources(sources: &Sources) -> Result<Config, Report> {
         sources.require_connection,
         &mut problems,
     );
-    let warnings = connection::warnings(connection.as_ref(), sources.config_mode);
+    let mut warnings = connection::warnings(connection.as_ref(), sources.config_mode);
+    warnings.extend(theme_notices);
     let report = Report::new(problems);
     if report.errors.is_empty() {
         Ok(Config {
             settings,
             keymap,
             theme,
+            gallery,
             connection,
             warnings,
         })
@@ -502,6 +531,115 @@ mod tests {
         assert!(!format!("{full:?}").contains("SENTINEL-TOKEN-9c41"));
         let config = load_from_sources(&full).expect("ok");
         assert!(config.connection.is_some());
+    }
+
+    fn themed(config: &str, theme_toml: Option<&str>, user: &[(&str, &str)]) -> Config {
+        let sources = Sources {
+            config: Some(config.to_string()),
+            theme: theme_toml.map(str::to_string),
+            user_themes: user
+                .iter()
+                .map(|(name, text)| gallery::UserThemeSource {
+                    name: (*name).to_string(),
+                    text: Ok((*text).to_string()),
+                })
+                .collect(),
+            ..Sources::default()
+        };
+        load_from_sources(&sources).expect("loads")
+    }
+
+    #[test]
+    fn theme_setting_picks_a_builtin_theme() {
+        let config = themed(
+            "theme = \"nord\"\n",
+            Some("[status.error]\nfg = \"cyan\"\n"),
+            &[],
+        );
+        assert_eq!(config.settings.theme, "nord");
+        assert_eq!(config.theme, config.gallery.get("nord").unwrap().theme);
+        assert!(config.warnings.is_empty(), "{:?}", config.warnings);
+    }
+
+    #[test]
+    fn theme_setting_picks_a_user_file() {
+        let config = themed(
+            "theme = \"my-dark\"\n",
+            None,
+            &[("my-dark", "[status.error]\nfg = \"#112233\"\n")],
+        );
+        assert_eq!(config.settings.theme, "my-dark");
+        assert_eq!(
+            config.theme.status_error.fg,
+            Some(ratatui::style::Color::Rgb(0x11, 0x22, 0x33))
+        );
+    }
+
+    #[test]
+    fn no_theme_key_means_rockettui_which_is_theme_toml() {
+        let config = themed("", Some("[status.error]\nfg = \"magenta\"\n"), &[]);
+        assert_eq!(config.settings.theme, "rockettui");
+        assert_eq!(
+            config.theme.status_error.fg,
+            Some(ratatui::style::Color::Magenta)
+        );
+        assert!(config.warnings.is_empty());
+        // No theme.toml either: the built-in look.
+        assert_eq!(themed("", None, &[]).theme, Theme::default());
+    }
+
+    #[test]
+    fn an_unknown_theme_name_falls_back_to_rockettui_and_says_which_names_exist() {
+        let config = themed(
+            "theme = \"nrod\"\n",
+            Some("[status.error]\nfg = \"magenta\"\n"),
+            &[],
+        );
+        assert_eq!(config.settings.theme, "rockettui");
+        assert_eq!(
+            config.theme.status_error.fg,
+            Some(ratatui::style::Color::Magenta)
+        );
+        let notice = config.warnings.join("\n");
+        assert!(
+            notice.contains("theme") && notice.contains("nrod"),
+            "{notice}"
+        );
+        assert!(
+            notice.contains("nord") && notice.contains("rockettui"),
+            "{notice}"
+        );
+    }
+
+    #[test]
+    fn a_theme_that_is_not_a_string_is_a_config_error() {
+        let sources = Sources {
+            config: Some("theme = 3\n".to_string()),
+            ..Sources::default()
+        };
+        let Err(report) = load_from_sources(&sources) else {
+            panic!("expected an error");
+        };
+        assert_eq!(report.errors[0].key.as_deref(), Some("theme"));
+    }
+
+    #[test]
+    fn a_hostile_theme_name_is_not_echoed_raw() {
+        let config = themed("theme = \"a\\u001b[31mb\"\n", None, &[]);
+        let notice = config.warnings.join("\n");
+        assert!(!notice.contains('\u{1b}'), "{notice:?}");
+    }
+
+    #[test]
+    fn saving_the_theme_keeps_comments_the_token_and_the_mode() {
+        use crate::config::write::{SettingValue, save_setting};
+        let file = "# mine\nserver_url = \"https://chat.example.org\"\nuser_id = \"u1\"\ntoken = \"SECRET-TOKEN-VALUE\"\ntheme = \"nord\" # my pick\n";
+        let dir = temp_config_dir("theme-save", &[("config.toml", file)]);
+        let saved = save_setting(&dir, "theme", &SettingValue::Text("dracula".into())).unwrap();
+        assert_eq!(saved.theme, "dracula");
+        let after = std::fs::read_to_string(dir.join("config.toml")).unwrap();
+        assert_eq!(after, file.replace("\"nord\"", "\"dracula\""));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
