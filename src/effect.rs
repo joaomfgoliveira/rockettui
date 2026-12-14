@@ -422,6 +422,14 @@ pub enum Effect {
         key: &'static str,
         value: crate::config::write::SettingValue,
     },
+    /// Apply a change of one action's keys to `keymap.toml` (`config::keymap_edit`). Answers
+    /// `Action::KeymapSaved`. Needs no server. Only the keymap page starts it.
+    SaveKeymapEdit {
+        preset: crate::config::settings::KeymapPreset,
+        mode: crate::app::Mode,
+        action: Action,
+        change: crate::config::keymap_edit::Change,
+    },
     /// Get the image of one custom emoji: from the disk cache when it holds this `etag`, else with
     /// `GET <server>/emoji-custom/<name>.<ext>`, then decode it. Answers
     /// `Action::EmojiImageReady` or `Action::EmojiImageFailed`.
@@ -514,19 +522,49 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
             return Vec::new();
         }
         Effect::SaveSetting { key, value } => {
+            let (result, keymap) = tokio::task::spawn_blocking(move || {
+                let Some(dir) = crate::config::paths::config_dir(
+                    std::env::var_os("XDG_CONFIG_HOME"),
+                    std::env::var_os("HOME"),
+                ) else {
+                    let none = "no config directory: set HOME or XDG_CONFIG_HOME".to_string();
+                    return (Err(none), None);
+                };
+                let saved = crate::config::write::save_setting(&dir, key, &value)
+                    .map(Box::new)
+                    .map_err(|e| e.message().to_string());
+                // A new preset builds the keymap again, from the rows of keymap.toml as they are.
+                let keymap = (key == "keymap_preset" && saved.is_ok()).then(|| {
+                    crate::config::keymap_edit::read_keymap_text(&dir)
+                        .map_err(|e| e.message().to_string())
+                });
+                (saved, keymap)
+            })
+            .await
+            .unwrap_or_else(|_| (Err("the save did not finish".to_string()), None));
+            let mut actions = vec![Action::SettingSaved { key, result }];
+            actions.extend(keymap.map(|result| Action::KeymapSaved { result }));
+            return actions;
+        }
+        Effect::SaveKeymapEdit {
+            preset,
+            mode,
+            action,
+            change,
+        } => {
             let result = tokio::task::spawn_blocking(move || {
                 let dir = crate::config::paths::config_dir(
                     std::env::var_os("XDG_CONFIG_HOME"),
                     std::env::var_os("HOME"),
                 )
                 .ok_or_else(|| "no config directory: set HOME or XDG_CONFIG_HOME".to_string())?;
-                crate::config::write::save_setting(&dir, key, &value)
-                    .map(Box::new)
+                crate::config::keymap_edit::save_keymap_edit(&dir, preset, mode, &action, &change)
+                    .map(Some)
                     .map_err(|e| e.message().to_string())
             })
             .await
             .unwrap_or_else(|_| Err("the save did not finish".to_string()));
-            return vec![Action::SettingSaved { key, result }];
+            return vec![Action::KeymapSaved { result }];
         }
         Effect::OpenFile { command, file } => return vec![open_file(command, file).await],
         Effect::ChooseFiles { dir } => {
@@ -640,6 +678,7 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
                 },
                 // Handled before the client was looked at.
                 Effect::SaveSetting { .. }
+                | Effect::SaveKeymapEdit { .. }
                 | Effect::OpenFile { .. }
                 | Effect::ChooseFiles { .. }
                 | Effect::OpenUrl { .. }
@@ -990,6 +1029,7 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
         | Effect::LoadRoomInfoFlag
         | Effect::SaveRoomInfoFlag(_)
         | Effect::SaveSetting { .. }
+        | Effect::SaveKeymapEdit { .. }
         | Effect::OpenFile { .. }
         | Effect::ChooseFiles { .. }
         | Effect::OpenUrl { .. }

@@ -1,0 +1,19 @@
+---
+source: src/ui/keymap_page.rs
+expression: out
+---
+┏ Rooms ━━━━━━━━━━━━━━━━━━━┓┌ Keymap (E┐
+┃  Unread                  ┃│ normal   │
+┃>  # general              ┃│  show_con│
+┃   & dev-team             ┃│  search_s│
+┃     alice                ┃│  search_n│
+┃  Folders                 ┃│  search_p│
+┃  ▾ Work (1)              ┃│> quit    │
+┃    ~ design-review       ┃│Enter set │
+┃    + platform            ┃│          │
+┃  ▾ People (1)            ┃│          │
+┃  Recent                  ┃└──────────┘
+┃   # random               ┃┌ Input ───┐
+┃   & secrets [e2e]        ┃│press i to│
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────┘
+ NORMAL  -

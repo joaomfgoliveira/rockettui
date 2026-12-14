@@ -8,6 +8,7 @@ pub mod catalog;
 pub mod connection;
 pub mod diag;
 pub mod keymap;
+pub mod keymap_edit;
 pub mod paths;
 pub mod settings;
 pub mod theme;

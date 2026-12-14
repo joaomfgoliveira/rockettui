@@ -361,6 +361,13 @@ pub enum Action {
     /// `config.toml` was written with one setting changed (`Effect::SaveSetting`): the settings
     /// the new file gives, or why nothing was written. The text holds a key and a validator
     /// message, never a line of the file.
+    /// `keymap.toml` changed, or a preset change needs the keymap built again
+    /// (`Effect::SaveKeymapEdit`, `Effect::SaveSetting` of `keymap_preset`): the text of the file
+    /// now (`None` when there is no file) or why nothing changed. The text is key notation and
+    /// action names, never message text.
+    KeymapSaved {
+        result: Result<Option<String>, String>,
+    },
     SettingSaved {
         key: &'static str,
         result: Result<Box<crate::config::Settings>, String>,
@@ -728,6 +735,9 @@ impl std::fmt::Debug for Action {
             Action::SiteUrlFailed => write!(f, "SiteUrlFailed"),
             Action::RecentsLoaded(recents) => write!(f, "RecentsLoaded({recents:?})"),
             Action::RoomInfoFlagLoaded(on) => write!(f, "RoomInfoFlagLoaded({on})"),
+            Action::KeymapSaved { result } => {
+                write!(f, "KeymapSaved(ok: {})", result.is_ok())
+            }
             Action::SettingSaved { key, result } => {
                 write!(f, "SettingSaved({key}, ok: {})", result.is_ok())
             }

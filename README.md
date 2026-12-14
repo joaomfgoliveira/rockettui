@@ -71,9 +71,9 @@ Most of the plain settings below can also be changed from inside the app with `:
 move, `Space` (or `l`/`h`) toggles or cycles, `Enter` types a number or text, `Esc` closes. A change
 is checked the way startup checks the file, then written to `config.toml` (the file is created with
 mode 600 if it is missing; comments and other keys are left as they were). Most settings apply at
-once; `keymap_preset` is marked `*` until you restart. This is the only time rockettui writes to
-the config directory. `keymap.toml`, `theme.toml` and the `[open]`, `[notifications]` and
-`[emoji_aliases]` tables are edited by hand.
+once, `keymap_preset` included. The settings page and the keymap page (see `keymap.toml` below)
+are the only times rockettui writes to the config directory. `theme.toml` and the `[open]`,
+`[notifications]` and `[emoji_aliases]` tables are edited by hand.
 
 ```toml
 server_url = "https://chat.example.com"   # or ROCKETTUI_SERVER_URL
@@ -130,6 +130,16 @@ binding.
 
 The tables are `[normal]`, `[insert]`, `[command]` and `[video]`. `:help` lists every binding of
 your active keymap, and `?` explains the selected object.
+
+The normal, insert and command bindings can also be changed from inside the app with `:keymap`.
+`Tab` and `Shift-Tab` switch between the three modes, `j`/`k` move, and `/` filters by action name.
+On an action, `Enter` records the keys that replace its own (press them, then pause), `a` records
+an extra key, `h`/`l` choose one of its keys and `x` removes it, and `r` goes back to the preset.
+`Ctrl-c` cancels a recording, and `Esc` and `Enter` can themselves be recorded. A change is checked
+the way startup checks `keymap.toml`, written to it (other rows, `cmd:` rows, `[video]` and comments
+stay as they were; a missing file is created with mode 600) and applies at once. A key that another
+action held moves, and the page says which action lost it. `[video]` and `cmd:` bindings are edited
+by hand.
 
 ### `theme.toml`
 

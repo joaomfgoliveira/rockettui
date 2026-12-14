@@ -1,0 +1,27 @@
+---
+source: src/ui/keymap_page.rs
+expression: out
+---
+┏ Rooms ━━━━━━━━━━━━━━━━━━━┓┌ Keymap (Esc to close) ───────────────────────────┐
+┃  Unread                  ┃│ normal   insert   command                        │
+┃>  # general              ┃│> move_down              j                        │
+┃   & dev-team             ┃│  move_up                k                        │
+┃     alice                ┃│  move_left              h                        │
+┃  Folders                 ┃│  move_right             l                        │
+┃  ▾ Work (1)              ┃│  goto_top               gg                       │
+┃    ~ design-review       ┃│  goto_bottom            G                        │
+┃    + platform            ┃│  half_page_down         <C-d>                    │
+┃  ▾ People (1)            ┃│  half_page_up           <C-u>                    │
+┃  Recent                  ┃│  select                 <CR>                     │
+┃   # random               ┃│  toggle_fold            za                       │
+┃   & secrets [e2e]        ┃│  focus_left             <C-w>h                   │
+┃   # quiet                ┃│  focus_down             <C-w>j                   │
+┃                          ┃│  focus_right            <C-w>l                   │
+┃                          ┃│Enter set  a add  x remove  r reset  / find       │
+┃                          ┃│                                                  │
+┃                          ┃│                                                  │
+┃                          ┃└──────────────────────────────────────────────────┘
+┃                          ┃┌ Input ───────────────────────────────────────────┐
+┃                          ┃│press i to write                                  │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────┘
+ NORMAL  -
