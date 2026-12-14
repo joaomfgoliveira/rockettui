@@ -134,8 +134,17 @@ pub fn save_setting(dir: &Path, key: &str, value: &SettingValue) -> Result<Setti
     Ok(parsed)
 }
 
-#[cfg(unix)]
+/// Replace `file` of `dir` with `text`, and tell `seen` so the file watcher does not reload the
+/// app's own write.
 pub(super) fn write_atomic(dir: &Path, file: ConfigFile, text: &str) -> std::io::Result<()> {
+    let before = super::seen::before_write(dir, file);
+    replace_file(dir, file, text)?;
+    super::seen::note_write(dir, file, before, text);
+    Ok(())
+}
+
+#[cfg(unix)]
+fn replace_file(dir: &Path, file: ConfigFile, text: &str) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
@@ -170,7 +179,7 @@ pub(super) fn write_atomic(dir: &Path, file: ConfigFile, text: &str) -> std::io:
 }
 
 #[cfg(not(unix))]
-pub(super) fn write_atomic(dir: &Path, file: ConfigFile, text: &str) -> std::io::Result<()> {
+fn replace_file(dir: &Path, file: ConfigFile, text: &str) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let path = dir.join(file.file_name());
     let temp = dir.join(format!(".{}.tmp", file.file_name()));

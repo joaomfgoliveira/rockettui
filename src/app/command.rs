@@ -49,6 +49,11 @@ pub const COMMANDS: &[CommandDef] = &[
         run: cmd_settings,
     },
     CommandDef {
+        names: &["config"],
+        desc: "read the config files again (:config reload) or go back (:config undo)",
+        run: cmd_config,
+    },
+    CommandDef {
         names: &["theme"],
         desc: "pick a theme from a list, or :theme <name>",
         run: cmd_theme,
@@ -125,6 +130,19 @@ pub fn cmd_help(app: &mut App, _args: &[&str], _rest: &str) -> Result<(), String
 pub fn cmd_settings(app: &mut App, _args: &[&str], _rest: &str) -> Result<(), String> {
     crate::app::settings_page::open(app);
     Ok(())
+}
+
+/// `:config reload` reads `config.toml`, `keymap.toml` and `theme.toml` again; `:config undo`
+/// puts back what ran before the last reload. Anything else says which two words exist.
+pub fn cmd_config(app: &mut App, args: &[&str], _rest: &str) -> Result<(), String> {
+    match args {
+        ["reload"] => {
+            crate::app::config_reload::start(app);
+            Ok(())
+        }
+        ["undo"] => crate::app::config_reload::undo(app),
+        _ => Err("Usage: :config reload | :config undo".to_string()),
+    }
 }
 
 /// `:theme`: open the theme picker; `:theme <name>` applies and saves that theme.
@@ -798,6 +816,37 @@ mod tests {
         assert_eq!(app.effects, [history_effect("r-a")]);
         assert!(app.results.is_some(), "the list is left alone");
         assert!(super::COMMANDS.iter().any(|c| c.names == ["reload"]));
+    }
+
+    #[test]
+    fn colon_config_reloads_undoes_and_names_its_words() {
+        let mut app = app_80x24();
+        app.effects.clear();
+        press(&mut app, ":config reload<CR>");
+        assert_eq!(app.effects, [Effect::ReloadConfig]);
+        app.settings.auto_reload = false;
+        app.effects.clear();
+        press(&mut app, ":config reload<CR>");
+        assert_eq!(
+            app.effects,
+            [Effect::ReloadConfig],
+            "works with auto_reload off"
+        );
+
+        press(&mut app, ":config undo<CR>");
+        assert!(matches!(&app.status_msg, Some(StatusMsg::Error(m)) if m == "Nothing to undo"));
+
+        app.effects.clear();
+        press(&mut app, ":config frobnicate<CR>");
+        assert!(
+            matches!(&app.status_msg, Some(StatusMsg::Error(m)) if m.contains("reload") && m.contains("undo"))
+        );
+        press(&mut app, ":config<CR>");
+        assert!(
+            matches!(&app.status_msg, Some(StatusMsg::Error(m)) if m.contains("reload") && m.contains("undo"))
+        );
+        assert!(app.effects.is_empty());
+        assert!(super::COMMANDS.iter().any(|c| c.names == ["config"]));
     }
 
     #[test]

@@ -7,6 +7,7 @@ pub mod app;
 pub mod attach;
 pub mod clipboard;
 pub mod config;
+pub mod config_watch;
 pub mod data;
 pub mod download;
 pub mod effect;
@@ -122,7 +123,22 @@ pub async fn run(
         tx.clone(),
         realtime::Timing::default(),
     );
+    // The config files are watched from here on; the loader has just noted what it read, so the
+    // first change seen is a real one. Without a watcher `:config reload` still works.
+    let config_dir = config::paths::config_dir(
+        std::env::var_os("XDG_CONFIG_HOME"),
+        std::env::var_os("HOME"),
+    );
+    let watch = match config_dir {
+        Some(dir) => config_watch::spawn(dir, tx.clone()),
+        None => Err("no config directory".to_string()),
+    };
     let mut app = App::with_config(terminal.size()?, config);
+    if let Err(reason) = &watch {
+        app.status_msg = Some(app::StatusMsg::Info(format!(
+            "Config files are not watched ({reason}); use :config reload"
+        )));
+    }
     // The binary shows local time (RESEARCH A2, confirmed by the author on 2026-11-16). `App::new`
     // and the tests stay on UTC, and the reducer still never reads a clock or a zone.
     app.zone = ui::timefmt::Zone::Local;

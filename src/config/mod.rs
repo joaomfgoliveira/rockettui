@@ -11,6 +11,7 @@ pub mod gallery;
 pub mod keymap;
 pub mod keymap_edit;
 pub mod paths;
+pub mod seen;
 pub mod settings;
 pub mod theme;
 pub mod write;
@@ -39,6 +40,64 @@ pub struct Config {
     /// others can read, or a token sent over http to a remote host. Not config `Report` warnings
     /// (those appear only next to errors, Phase 2 D-03).
     pub warnings: Vec<String>,
+}
+
+/// The start of the notice for a `theme` name that is not in the gallery. A reload replaces the
+/// notices that start with this and keeps the connection warnings of the start.
+pub const THEME_NOTICE_PREFIX: &str = "config.toml: theme ";
+
+/// What a reload hands to the running app: `Config` without the connection, so the token cannot
+/// travel with it (the `config-reload` spec).
+#[derive(Clone, PartialEq)]
+pub struct Reloaded {
+    pub settings: Settings,
+    pub keymap: Keymap,
+    pub theme: Theme,
+    pub gallery: Gallery,
+    /// Only the theme notices: a reload resolves no connection.
+    pub warnings: Vec<String>,
+}
+
+impl From<Config> for Reloaded {
+    fn from(config: Config) -> Self {
+        Reloaded {
+            settings: config.settings,
+            keymap: config.keymap,
+            theme: config.theme,
+            gallery: config.gallery,
+            warnings: config.warnings,
+        }
+    }
+}
+
+/// Why a reload changed nothing: the first problem as `file:line:col: error: key: message` and
+/// how many more there are. The text is the loader's, which never holds a line of a file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReloadFailure {
+    pub first: String,
+    pub more: usize,
+}
+
+impl ReloadFailure {
+    pub fn from_report(report: &Report) -> Self {
+        let mut errors = report.errors.iter();
+        let first = errors
+            .next()
+            .map_or_else(|| "invalid configuration".to_string(), ToString::to_string);
+        ReloadFailure {
+            first,
+            more: errors.count(),
+        }
+    }
+
+    /// The one line for the status row.
+    pub fn line(&self) -> String {
+        if self.more == 0 {
+            format!("Reload failed: {}", self.first)
+        } else {
+            format!("Reload failed: {} (+{} more)", self.first, self.more)
+        }
+    }
 }
 
 impl Default for Config {
@@ -116,7 +175,7 @@ pub fn load_from_sources(sources: &Sources) -> Result<Config, Report> {
         None => {
             // An unknown name is cosmetic: say so and use the user's own theme.
             theme_notices.push(format!(
-                "config.toml: theme \"{}\" does not exist, using rockettui (themes: {})",
+                "{THEME_NOTICE_PREFIX}\"{}\" does not exist, using rockettui (themes: {})",
                 gallery::echo(&settings.theme),
                 gallery.names().join(", ")
             ));
@@ -170,6 +229,31 @@ pub fn load_from_dir_env(
 /// Read the three files of `dir` without any connection variables (nothing required).
 pub fn load_from_dir(dir: &Path) -> Result<Config, Report> {
     load_from_dir_env(dir, connection::ConnEnv::default(), false)
+}
+
+/// Read the files of `dir` again for a running app (the `config-reload` spec). The connection
+/// variables are not read and nothing is required, so a reload can neither see the token nor fail
+/// for lack of one; the caller ignores `Config::connection`.
+pub fn reload_from_dir(dir: &Path) -> Result<Config, Report> {
+    load_from_dir(dir)
+}
+
+/// The files of `dir`, read and checked again: `Reloaded`, or why not. With no directory known
+/// the files are all absent, which is the defaults.
+pub fn reload(dir: Option<&Path>) -> Result<Reloaded, ReloadFailure> {
+    match dir {
+        Some(dir) => reload_dir(dir),
+        None => load_from_sources(&Sources::default())
+            .map(Reloaded::from)
+            .map_err(|report| ReloadFailure::from_report(&report)),
+    }
+}
+
+/// `reload` for a given directory.
+pub fn reload_dir(dir: &Path) -> Result<Reloaded, ReloadFailure> {
+    reload_from_dir(dir)
+        .map(Reloaded::from)
+        .map_err(|report| ReloadFailure::from_report(&report))
 }
 
 /// The connection variables of the process environment. The only place they are read.
@@ -260,6 +344,27 @@ mod tests {
         let screen = render_to_string(&app, 80, 24);
         assert!(screen.lines().any(has_compact_prefix), "{screen}");
         assert!(!screen.lines().any(has_two_line_header), "{screen}");
+    }
+
+    #[test]
+    fn reload_from_dir_reads_files_without_the_connection() {
+        let dir = temp_config_dir(
+            "reload-dir",
+            &[("config.toml", "message_layout = \"two_line\"\n")],
+        );
+        match reload_from_dir(&dir) {
+            Ok(config) => {
+                assert_eq!(config.settings.message_layout, MessageLayout::TwoLine);
+                assert!(config.connection.is_none(), "no connection is resolved");
+            }
+            Err(report) => panic!("expected Ok, got {report}"),
+        }
+        std::fs::write(dir.join("config.toml"), "sidebar_width = 99\n").unwrap();
+        let Err(report) = reload_from_dir(&dir) else {
+            panic!("expected Err");
+        };
+        assert_eq!(report.errors.len(), 1, "{report}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
