@@ -39,6 +39,7 @@ pub mod send;
 pub mod settings_page;
 pub mod sidebar;
 pub mod switcher;
+pub mod theme_picker;
 pub mod thread;
 pub mod thread_list;
 pub mod update;
@@ -259,6 +260,13 @@ pub struct App {
     pub help: Option<usize>,
     /// The settings page (`app::settings_page`), when open. Like `help` it is a state, not a mode.
     pub settings_page: Option<settings_page::SettingsPage>,
+    /// The theme picker (`app::theme_picker`), when open. A state, not a mode.
+    pub theme_picker: Option<theme_picker::ThemePicker>,
+    /// Every theme the picker lists (the `theme-gallery` spec).
+    pub gallery: crate::config::Gallery,
+    /// The name of the theme applied now, kept or not saved: what the picker marks and puts back
+    /// on cancel. `settings.theme` is the saved name.
+    pub theme_active: String,
     /// The keymap page (`app::keymap_page`), when open. A state, not a mode. Its `Debug` is
     /// redacting like `Chord`'s: it holds keys the user is recording.
     pub keymap_page: Option<keymap_page::KeymapPage>,
@@ -376,6 +384,8 @@ impl App {
     /// `config.connection` is ignored on purpose: the token goes into `api::Client` and never
     /// enters `App`.
     pub fn with_config(size: Size, config: crate::config::Config) -> Self {
+        let settings = config.settings;
+        let theme_active = settings.theme.clone();
         App {
             mode: Mode::Normal,
             focus: Focus::Sidebar,
@@ -390,8 +400,8 @@ impl App {
             current_room: None,
             read: read::ReadState::default(),
             msg_views: HashMap::new(),
-            message_layout: config.settings.message_layout,
-            settings: config.settings,
+            message_layout: settings.message_layout,
+            settings,
             zone: crate::ui::timefmt::Zone::Utc,
             sidebar: sidebar::SidebarState::default(),
             cmdline: String::new(),
@@ -416,6 +426,9 @@ impl App {
             confirm: None,
             help: None,
             settings_page: None,
+            theme_picker: None,
+            theme_active,
+            gallery: config.gallery,
             keymap_page: None,
             settings_restart: Vec::new(),
             context: false,

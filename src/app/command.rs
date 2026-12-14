@@ -49,6 +49,11 @@ pub const COMMANDS: &[CommandDef] = &[
         run: cmd_settings,
     },
     CommandDef {
+        names: &["theme"],
+        desc: "pick a theme from a list, or :theme <name>",
+        run: cmd_theme,
+    },
+    CommandDef {
         names: &["keymap"],
         desc: "change key bindings and save them to keymap.toml",
         run: cmd_keymap,
@@ -120,6 +125,11 @@ pub fn cmd_help(app: &mut App, _args: &[&str], _rest: &str) -> Result<(), String
 pub fn cmd_settings(app: &mut App, _args: &[&str], _rest: &str) -> Result<(), String> {
     crate::app::settings_page::open(app);
     Ok(())
+}
+
+/// `:theme`: open the theme picker; `:theme <name>` applies and saves that theme.
+pub fn cmd_theme(app: &mut App, _args: &[&str], rest: &str) -> Result<(), String> {
+    crate::app::theme_picker::cmd(app, rest)
 }
 
 /// `:keymap`: open the keymap page.

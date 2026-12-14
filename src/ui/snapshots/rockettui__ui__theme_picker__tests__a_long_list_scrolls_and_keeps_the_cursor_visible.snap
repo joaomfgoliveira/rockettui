@@ -1,0 +1,13 @@
+---
+source: src/ui/theme_picker.rs
+expression: out
+---
+╭ Rooms ───────────────────╮┌ Themes ──────────────────────┐
+│  Unread                  ││>   tokyo-night               │
+│>  # general              ││j/k preview  Enter keep  Esc c│
+│   & dev-team             ││                              │
+│     alice                │└──────────────────────────────┘
+│  Folders                 │┌ Input ───────────────────────┐
+│  ▾ Work (1)              ││press i to write              │
+╰──────────────────────────╯└──────────────────────────────┘
+ NORMAL  -

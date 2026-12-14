@@ -1,0 +1,151 @@
+# Dracula for rockettui. Built in: pick it with :theme.
+# Sets accents, borders and the cursor rows; the terminal keeps its own background and text colour.
+
+author_palette = ["#bd93f9", "#ff79c6", "#50fa7b", "#ffb86c", "#8be9fd", "#f1fa8c", "#ff5555", "#6272a4"]
+
+[border.focused]
+fg = "#bd93f9"
+type = "rounded"
+
+[border.unfocused]
+fg = "#6272a4"
+type = "plain"
+
+[sidebar.header]
+fg = "#8be9fd"
+modifiers = ["bold"]
+
+[sidebar.folder]
+fg = "#6272a4"
+
+[sidebar.unread]
+fg = "#f1fa8c"
+modifiers = ["bold"]
+
+[sidebar.mention]
+fg = "#ff5555"
+modifiers = ["bold"]
+
+[sidebar.thread_badge_mention]
+fg = "#ff5555"
+modifiers = ["bold"]
+
+[sidebar.presence_online]
+fg = "#50fa7b"
+
+[sidebar.presence_away]
+fg = "#f1fa8c"
+
+[sidebar.presence_busy]
+fg = "#ff5555"
+
+[sidebar.presence_offline]
+fg = "#6272a4"
+
+[sidebar.cursor]
+bg = "#44475a"
+modifiers = ["bold"]
+
+[sidebar.cursor_unfocused]
+bg = "#343746"
+modifiers = []
+
+[status.error]
+fg = "#ff5555"
+modifiers = ["bold"]
+
+[status.pending]
+fg = "#f1fa8c"
+
+[messages.cursor]
+bg = "#44475a"
+modifiers = []
+
+[messages.cursor_unfocused]
+bg = "#343746"
+modifiers = []
+
+[messages.time]
+fg = "#6272a4"
+
+[messages.notice]
+fg = "#6272a4"
+modifiers = ["italic"]
+
+[messages.unread_divider]
+fg = "#ff5555"
+
+[messages.failed]
+fg = "#ff5555"
+
+[messages.mention]
+fg = "#8be9fd"
+
+[messages.mention_self]
+fg = "#f1fa8c"
+modifiers = ["bold"]
+
+[messages.mention_group]
+fg = "#ffb86c"
+
+[messages.channel]
+fg = "#8be9fd"
+
+[messages.link]
+fg = "#8be9fd"
+modifiers = ["underlined"]
+
+[messages.code]
+fg = "#ffb86c"
+
+[messages.heading]
+fg = "#bd93f9"
+modifiers = ["bold"]
+
+[messages.quote]
+fg = "#6272a4"
+
+[messages.thread]
+fg = "#ff79c6"
+
+[messages.thread_unread]
+fg = "#ff5555"
+
+[search.match]
+fg = "#282a36"
+bg = "#f1fa8c"
+modifiers = ["bold"]
+
+[help.border]
+fg = "#bd93f9"
+
+[context.border]
+fg = "#bd93f9"
+
+[results.border]
+fg = "#bd93f9"
+
+[reactions.border]
+fg = "#bd93f9"
+
+[picker.border]
+fg = "#bd93f9"
+
+[theme_picker.border]
+fg = "#bd93f9"
+
+[results.selected]
+bg = "#44475a"
+modifiers = ["bold"]
+
+[picker.selected]
+bg = "#44475a"
+modifiers = ["bold"]
+
+[theme_picker.selected]
+bg = "#44475a"
+modifiers = ["bold"]
+
+[theme_picker.current]
+fg = "#50fa7b"
+modifiers = ["bold"]

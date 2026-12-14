@@ -112,6 +112,11 @@ fn reduce(app: &mut App, action: Action) {
                 crate::app::keymap_page::key(app, chord);
                 return;
             }
+            // An open theme picker takes every key (see `app::theme_picker`).
+            if app.theme_picker.is_some() {
+                crate::app::theme_picker::key(app, chord);
+                return;
+            }
             // An open settings page takes every key (see `app::settings_page`).
             if app.settings_page.is_some() {
                 crate::app::settings_page::key(app, chord);
@@ -165,6 +170,7 @@ fn reduce(app: &mut App, action: Action) {
                 || app.app_action_picker.is_some()
                 || app.image_view.is_some()
                 || app.settings_page.is_some()
+                || app.theme_picker.is_some()
                 || app.thread_list.as_ref().is_some_and(|l| l.searching)
             {
                 return;
@@ -297,7 +303,11 @@ fn reduce(app: &mut App, action: Action) {
         Action::RecentsLoaded(loaded) => app.emoji_recents.merge_loaded(loaded),
         Action::KeymapSaved { result } => crate::app::keymap_page::on_saved(app, result),
         Action::SettingSaved { key, result } => {
-            crate::app::settings_page::on_saved(app, key, result.map(|s| *s));
+            if key == crate::app::theme_picker::KEY {
+                crate::app::theme_picker::on_saved(app, result.map(|s| *s));
+            } else {
+                crate::app::settings_page::on_saved(app, key, result.map(|s| *s));
+            }
         }
         Action::RoomInfoFlagLoaded(on) => room_info::on_flag_loaded(app, on),
         Action::EmojiImageReady { emoji, image } => emoji::on_image_ready(app, emoji, image),

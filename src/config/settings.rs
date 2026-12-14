@@ -161,6 +161,10 @@ pub struct Settings {
     pub open: OpenSettings,
     /// config.toml table `[notifications]`: which live messages raise a desktop notification.
     pub notifications: NotificationSettings,
+    /// config.toml key `theme`: the name of the active gallery theme (the `theme-gallery` spec).
+    /// `load_from_sources` checks it against the gallery and falls back to `rockettui`, so by the
+    /// time the app holds it, it names a theme that exists.
+    pub theme: String,
 }
 
 /// The kinds of message that can raise a desktop notification, in the order of precedence a
@@ -335,6 +339,7 @@ impl Default for Settings {
             emoji_aliases: HashMap::new(),
             notifications: NotificationSettings::default(),
             open: OpenSettings::default(),
+            theme: super::gallery::DEFAULT_THEME.to_string(),
         }
     }
 }
@@ -357,6 +362,7 @@ const KNOWN_KEYS: &[&str] = &[
     "inline_video",
     "ffmpeg",
     "ffprobe",
+    "theme",
     "emoji_aliases",
     "open",
     "notifications",
@@ -469,6 +475,12 @@ pub fn parse(src: Option<&str>, out: &mut Vec<Problem>) -> Settings {
             settings.message_grouping_seconds =
                 u32::try_from(n).unwrap_or(settings.message_grouping_seconds);
         }
+    }
+    // Only the type is checked here: whether the name exists is decided against the gallery.
+    if let Some(value) = table.get("theme")
+        && let Some(name) = reader.string(value, "theme")
+    {
+        settings.theme = name;
     }
     if let Some(value) = table.get("author_presence")
         && let Some(on) = reader.boolean(value, "author_presence")

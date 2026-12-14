@@ -5,6 +5,7 @@
 
 use super::Sources;
 use super::diag::{ConfigFile, Problem, Severity};
+use super::gallery::{MAX_USER_THEMES, UserThemeSource};
 use std::ffi::OsString;
 use std::fs;
 use std::io::ErrorKind;
@@ -84,6 +85,42 @@ pub fn read_source(dir: &Path, file: ConfigFile, out: &mut Vec<Problem>) -> Opti
     }
 }
 
+/// The files of `themes/` (the `theme-gallery` spec). A missing directory is no files. Only
+/// `*.toml` entries are looked at, at most `MAX_USER_THEMES` of them, with the same checks as
+/// `read_source` (a regular file, under 1 MiB, UTF-8). A file that fails them is returned with the
+/// reason, so it can be reported and skipped. Only reads: nothing is created or changed.
+pub fn read_user_themes(dir: &Path) -> Vec<UserThemeSource> {
+    let Ok(entries) = fs::read_dir(dir.join("themes")) else {
+        return Vec::new();
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "toml"))
+        .collect();
+    paths.sort();
+    paths.truncate(MAX_USER_THEMES);
+    paths
+        .into_iter()
+        .map(|path| {
+            let name = path
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let text = match fs::metadata(&path) {
+                Err(e) => Err(format!("cannot read file ({})", e.kind())),
+                Ok(meta) if !meta.is_file() => Err("not a regular file".to_string()),
+                Ok(meta) if meta.len() > MAX_CONFIG_BYTES => Err("larger than 1 MiB".to_string()),
+                Ok(_) => fs::read_to_string(&path).map_err(|e| match e.kind() {
+                    ErrorKind::InvalidData => "not valid UTF-8".to_string(),
+                    kind => format!("cannot read file ({kind})"),
+                }),
+            };
+            UserThemeSource { name, text }
+        })
+        .collect()
+}
+
 /// The permission bits of `path`, following symlinks like `read_source`. Only reads the metadata:
 /// nothing is created, written or chmodded (D-04 warns, it never fixes; `config::write` keeps the mode it finds). `None` off Unix.
 #[cfg(unix)]
@@ -113,6 +150,7 @@ pub fn read_sources(dir: &Path) -> Sources {
         config,
         keymap,
         theme,
+        user_themes: read_user_themes(dir),
         read_errors,
         config_mode,
         ..Sources::default()

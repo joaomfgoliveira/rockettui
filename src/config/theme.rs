@@ -108,6 +108,11 @@ pub const ELEMENT_PATHS: &[&str] = &[
     "picker.tab_current",
     "picker.heading",
     "picker.footer",
+    "theme_picker.border",
+    "theme_picker.title",
+    "theme_picker.item",
+    "theme_picker.selected",
+    "theme_picker.current",
 ];
 
 /// Widest a marker may be, in columns (A7). The encrypted tag has its own, larger cap.
@@ -415,6 +420,13 @@ pub struct Theme {
     pub picker_tab_current: Style,
     pub picker_heading: Style,
     pub picker_footer: Style,
+    /// The `:theme` list: its border, its title, a theme row, the selected row and the row of the
+    /// theme that is in use.
+    pub theme_picker_border: Style,
+    pub theme_picker_title: Style,
+    pub theme_picker_item: Style,
+    pub theme_picker_selected: Style,
+    pub theme_picker_current: Style,
     /// Border and title style of the focused and the other panes.
     pub border_focused: Style,
     pub border_unfocused: Style,
@@ -521,6 +533,11 @@ impl Default for Theme {
                 .add_modifier(Modifier::UNDERLINED),
             picker_heading: plain.add_modifier(Modifier::BOLD),
             picker_footer: plain,
+            theme_picker_border: plain,
+            theme_picker_title: plain.add_modifier(Modifier::BOLD),
+            theme_picker_item: plain,
+            theme_picker_selected: plain.add_modifier(Modifier::REVERSED),
+            theme_picker_current: plain.add_modifier(Modifier::BOLD),
             border_focused: plain,
             border_unfocused: plain,
             border_type_focused: BorderType::Thick,
@@ -665,6 +682,11 @@ impl Theme {
             ("picker", "tab_current") => Some(&mut self.picker_tab_current),
             ("picker", "heading") => Some(&mut self.picker_heading),
             ("picker", "footer") => Some(&mut self.picker_footer),
+            ("theme_picker", "border") => Some(&mut self.theme_picker_border),
+            ("theme_picker", "title") => Some(&mut self.theme_picker_title),
+            ("theme_picker", "item") => Some(&mut self.theme_picker_item),
+            ("theme_picker", "selected") => Some(&mut self.theme_picker_selected),
+            ("theme_picker", "current") => Some(&mut self.theme_picker_current),
             ("border", "focused") => Some(&mut self.border_focused),
             ("border", "unfocused") => Some(&mut self.border_unfocused),
             _ => None,
@@ -1196,8 +1218,8 @@ mod tests {
     fn every_element_is_themeable() {
         assert_eq!(
             ELEMENT_PATHS.len(),
-            89,
-            "17 chrome and border paths, the seventeen messages and thread elements, the two thread badge elements, the four presence elements and the thread unread mark, the five help elements, the four context elements, the search match, the three results elements, the five reactions popup elements and the eleven picker elements, the four mention and channel elements the five markdown elements, the five block elements, the two table elements and the link preview element and the two poll bar elements"
+            94,
+            "the five theme picker elements, 17 chrome and border paths, the seventeen messages and thread elements, the two thread badge elements, the four presence elements and the thread unread mark, the five help elements, the four context elements, the search match, the three results elements, the five reactions popup elements and the eleven picker elements, the four mention and channel elements the five markdown elements, the five block elements, the two table elements and the link preview element and the two poll bar elements"
         );
         let mut toml = String::new();
         for (i, path) in ELEMENT_PATHS.iter().enumerate() {
@@ -1226,6 +1248,21 @@ mod tests {
         // The edited marker and the deleted line are dim unless the theme says otherwise.
         assert_eq!(theme.messages_edited.add_modifier, Modifier::DIM);
         assert_eq!(theme.messages_deleted.add_modifier, Modifier::DIM);
+    }
+
+    #[test]
+    fn theme_picker_defaults_do_not_rely_on_colour_and_are_themeable() {
+        let t = Theme::default();
+        assert_ne!(t.theme_picker_selected, t.theme_picker_item);
+        assert_ne!(t.theme_picker_current, t.theme_picker_item);
+        assert_eq!(t.theme_picker_selected.add_modifier, Modifier::REVERSED);
+        let (theme, out) = parse_str("[theme_picker.selected]\nbg = \"#334455\"\n");
+        assert!(out.is_empty(), "{out:?}");
+        assert_eq!(
+            theme.theme_picker_selected.bg,
+            Some(Color::Rgb(0x33, 0x44, 0x55))
+        );
+        assert_eq!(theme.theme_picker_selected.add_modifier, Modifier::REVERSED);
     }
 
     #[test]

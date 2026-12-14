@@ -1,0 +1,27 @@
+---
+source: src/ui/theme_picker.rs
+expression: out
+---
+┏ Rooms ━━━━━━━━━━━━━━━━━━━┓┌ Themes ────────────────────────────────────┐─────┐
+┃  Unread                  ┃│> * rockettui             theme.toml        │     │
+┃>  # general              ┃│    catppuccin-latte                        │     │
+┃   & dev-team             ┃│    catppuccin-macchiato                    │     │
+┃     alice                ┃│    catppuccin-mocha                        │     │
+┃  Folders                 ┃│    dracula                                 │     │
+┃  ▾ Work (1)              ┃│    gruvbox-dark                            │     │
+┃    ~ design-review       ┃│    nord                                    │     │
+┃    + platform            ┃│    solarized-dark                          │     │
+┃  ▾ People (1)            ┃│    tokyo-night                             │     │
+┃  Recent                  ┃│j/k preview  Enter keep  Esc cancel         │     │
+┃   # random               ┃│                                            │     │
+┃   & secrets [e2e]        ┃└────────────────────────────────────────────┘     │
+┃   # quiet                ┃│                                                  │
+┃                          ┃│                                                  │
+┃                          ┃│                                                  │
+┃                          ┃│                                                  │
+┃                          ┃│                                                  │
+┃                          ┃└──────────────────────────────────────────────────┘
+┃                          ┃┌ Input ───────────────────────────────────────────┐
+┃                          ┃│press i to write                                  │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────┘
+ NORMAL  -
