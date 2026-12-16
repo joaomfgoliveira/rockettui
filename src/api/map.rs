@@ -239,6 +239,10 @@ fn kind_and_body(msg: &WireMsg) -> (MessageKind, String) {
                 None => "* changed the room privacy".to_string(),
             },
             "room_changed_avatar" => "* changed the room avatar".to_string(),
+            "discussion-created" => match one_line(&msg.msg) {
+                Some(name) => format!("* started a discussion: {name}"),
+                None => "* started a discussion".to_string(),
+            },
             _ => "* system message".to_string(),
         };
         return (MessageKind::System, text);
@@ -1484,6 +1488,11 @@ mod tests {
             "* changed the room privacy"
         );
         assert_eq!(sys("room_changed_avatar", ""), "* changed the room avatar");
+        assert_eq!(
+            sys("discussion-created", "rt-discussion"),
+            "* started a discussion: rt-discussion"
+        );
+        assert_eq!(sys("discussion-created", ""), "* started a discussion");
         assert_eq!(sys("something-new", "x"), "* system message");
     }
 
