@@ -14,7 +14,7 @@
 //!
 //! Pure: no I/O and no `Frame`. Opening is `Effect::OpenUrl`, which runs the `[open] link` program.
 
-use crate::app::{App, Focus, Mode, StatusMsg, messages};
+use crate::app::{App, Focus, Mode, StatusMsg, messages, thread};
 use crate::data::{Message, MessageKind, RoomId};
 use crate::effect::{Effect, LinkUrl, OpenError};
 use crate::input::key::Chord;
@@ -63,17 +63,21 @@ fn error(app: &mut App, text: &str) {
     app.status_msg = Some(StatusMsg::Error(text.to_string()));
 }
 
-/// The message under the cursor when the messages pane is focused in Normal mode, with its room: what
+/// The message under the cursor when the messages or thread pane is focused in Normal mode, with its room: what
 /// `open_link` acts on, and what the context popup checks before it lists the action.
 pub fn message_under_cursor(app: &App) -> Option<(RoomId, &Message)> {
-    if app.mode != Mode::Normal || app.focus != Focus::Messages {
+    if app.mode != Mode::Normal {
         return None;
     }
     let room = app.current_room.clone()?;
-    let message = app
-        .messages
-        .get(&room)?
-        .get(messages::view(app, &room).cursor)?;
+    let message = match app.focus {
+        Focus::Messages => app
+            .messages
+            .get(&room)?
+            .get(messages::view(app, &room).cursor)?,
+        Focus::Thread => thread::under_pane_cursor(app, &room)?,
+        _ => return None,
+    };
     Some((room, message))
 }
 
@@ -123,11 +127,7 @@ pub fn open(app: &mut App) {
 /// The picker's content now, `None` when it is closed or its message is gone or has no link left.
 pub fn view(app: &App) -> Option<View> {
     let picker = app.link_picker.as_ref()?;
-    let message = app
-        .messages
-        .get(&picker.room)?
-        .iter()
-        .find(|m| m.id == picker.id)?;
+    let message = thread::held_message(app, &picker.room, &picker.id)?;
     let links = openable(message);
     if links.is_empty() {
         return None;
@@ -249,6 +249,26 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn gx_opens_the_picker_on_a_message_in_the_thread_pane() {
+        let mut app = app_with("parent without a link");
+        app.messages.get_mut(&general()).unwrap()[0].tcount = 1;
+        press(&mut app, "gt");
+        assert_eq!(app.focus, Focus::Thread);
+        let pane = app.thread.as_mut().expect("thread open");
+        pane.messages = vec![Message {
+            room_id: general(),
+            send: SendState::Sent,
+            body: "reply [docs](https://example.com/d)".to_string(),
+            ..sample_message("r-1")
+        }];
+        pane.view = Default::default();
+        press(&mut app, "gx");
+        assert_eq!(view(&app).expect("picker open").links.len(), 1);
+        press(&mut app, "<CR>");
+        assert_eq!(opened(&app).len(), 1);
     }
 
     const THREE: &str = "[one](https://a.example/1) [two](https://b.example/2) https://c.example/3";
