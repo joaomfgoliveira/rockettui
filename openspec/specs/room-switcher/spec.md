@@ -7,7 +7,7 @@ Lets the user jump to any joined room from the keyboard: a popup with a search l
 ## Requirements
 
 ### Requirement: Opening the switcher
-`switch_room` SHALL open the room switcher from Normal mode on any pane. Opening it SHALL NOT change the mode, the focused pane or the open room. The search line SHALL start empty and typing SHALL edit it at once, with no extra key to start typing. It SHALL open even before any room is open. With no joined rooms it SHALL show an empty list.
+`switch_room` SHALL open the room switcher from Normal mode on any pane, and from Insert mode in the input bar. Opening it SHALL NOT change the mode, the focused pane or the open room. The search line SHALL start empty and typing SHALL edit it at once, with no extra key to start typing. It SHALL open even before any room is open. With no joined rooms it SHALL show an empty list.
 
 #### Scenario: Open from the sidebar
 - **WHEN** the sidebar is focused in Normal mode and the user presses `Ctrl-k`
@@ -20,6 +20,14 @@ Lets the user jump to any joined room from the keyboard: a popup with a search l
 #### Scenario: Typing starts at once
 - **WHEN** the switcher has just opened and the user types `g`
 - **THEN** `g` is added to the search line and does not act as a Normal mode key
+
+#### Scenario: Open while typing
+- **WHEN** the user is typing in the input bar, presses `Ctrl-k` and chooses another room
+- **THEN** that room opens with its input bar focused in Insert mode, and `Esc` goes to its messages
+
+#### Scenario: Close while typing
+- **WHEN** the switcher was opened from Insert mode and the user presses `Esc`
+- **THEN** it closes and the user is still typing in the same draft
 
 ### Requirement: Rooms listed
 The switcher SHALL list every joined room the sidebar can list, including rooms inside collapsed folders. It SHALL show each room's name, its kind marker the way the sidebar does, and its unread count and mention badge as the sidebar shows them. Room names are untrusted text and SHALL be sanitized for the terminal. The switcher SHALL NOT list rooms the user has not joined.

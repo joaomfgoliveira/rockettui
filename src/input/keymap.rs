@@ -219,6 +219,8 @@ pub fn default_bindings() -> Vec<(Mode, &'static str, Action)> {
         (Mode::Insert, "<C-v>", Action::PasteClipboard),
         // `<C-o>` (`attach_file`) opens the file picker.
         (Mode::Insert, "<C-o>", Action::AttachFile),
+        // `<C-k>` (`switch_room`) opens the room switcher from the input bar too.
+        (Mode::Insert, "<C-k>", Action::SwitchRoom),
         (Mode::Normal, "p", Action::PasteClipboard),
         (Mode::Insert, "<BS>", Action::DeleteBack),
         (Mode::Insert, "<Del>", Action::DeleteForward),

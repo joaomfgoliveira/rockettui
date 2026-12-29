@@ -6,7 +6,7 @@
 //! list and the query on every draw, so a live change shows up without any plumbing. Pure: no I/O
 //! and no `Frame`.
 
-use crate::app::{App, MAX_CMDLINE, history};
+use crate::app::{App, Focus, MAX_CMDLINE, Mode, history};
 use crate::data::RoomId;
 use crate::input::key::Chord;
 use crate::ui::sanitize::sanitize_line;
@@ -221,6 +221,12 @@ fn choose(app: &mut App) {
         // asks for its first page of messages when the room has none yet.
         app.open_room(id.clone());
         history::on_open(app, &id);
+        // Opened from the input bar: the user is still typing, now in the new room's bar, and
+        // `Esc` leaves it for that room's messages.
+        if app.mode == Mode::Insert {
+            app.prev_focus = app.focus;
+            app.focus = Focus::Input;
+        }
     }
 }
 
@@ -243,7 +249,6 @@ mod tests {
     use super::*;
     use crate::action::Action;
     use crate::app::update::update;
-    use crate::app::{Focus, Mode};
     use crate::data::{Room, RoomKind, Unread};
     use crate::test_util::app_80x24;
     use crossterm::event::{KeyEvent, KeyEventKind, KeyEventState};
@@ -306,6 +311,20 @@ mod tests {
             .into_iter()
             .map(|i| app.rooms[i].name.clone())
             .collect()
+    }
+
+    #[test]
+    fn switching_from_the_input_bar_keeps_the_input_focused() {
+        let mut app = app_with(vec![room("a", "alpha", 0, 2), room("b", "beta", 0, 1)]);
+        app.open_room(RoomId("a".to_string()));
+        type_text(&mut app, "i");
+        ctrl(&mut app, 'k');
+        type_text(&mut app, "beta");
+        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(app.current_room, Some(RoomId("b".to_string())));
+        assert_eq!((app.mode, app.focus), (Mode::Insert, Focus::Input));
+        press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!((app.mode, app.focus), (Mode::Normal, Focus::Messages));
     }
 
     // -- the matcher --------------------------------------------------------------------------
