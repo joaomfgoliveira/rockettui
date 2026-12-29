@@ -9,7 +9,7 @@ use crate::app::{
     App, ConnState, Focus, LOCAL_AUTHOR, MAX_CMDLINE, Mode, app_actions, attachments, channels,
     clipboard, command, edit, emoji, follow, help, history, image_view, jump, links, mention, open,
     presence, quote, react, reactions, read, realtime, results, room_info, search, send, sidebar,
-    switcher, thread, thread_list, video,
+    switcher, thread, thread_list, typing, video,
 };
 use crate::input::key::normalize;
 use crate::input::matcher::{MAX_COUNT, Outcome};
@@ -19,7 +19,9 @@ use ratatui::layout::Size;
 pub fn update(app: &mut App, action: Action) {
     // A frame changes only the player; measuring rows for every frame would be wasted work.
     let is_frame = matches!(action, Action::VideoFrame { .. });
+    let before = typing::draft(app);
     reduce(app, action);
+    typing::sync(app, before);
     // A live change can leave the reactions popup with nothing to show; it closes at once.
     reactions::close_if_stale(app);
     channels::close_if_stale(app);
@@ -358,12 +360,20 @@ fn reduce(app: &mut App, action: Action) {
         Action::Focus(on) => app.focused = on,
         Action::NotifyFailed => super::notify::on_failed(app),
         Action::RtSubscription { room, update } => realtime::on_subscription(app, &room, update),
+        Action::RtTyping {
+            room,
+            thread,
+            name,
+            typing,
+        } => typing::on_typing(app, room, thread, name, typing),
+        Action::TypingName(name) => app.typing.own_name = Some(name),
         Action::RtDeleted { room, id } => realtime::on_deleted(app, &room, &id),
         Action::Resize(w, h) => {
             app.size = Size::new(w, h);
         }
         Action::Clock(secs) => {
             app.clock_secs = secs;
+            typing::expire(app);
         }
         Action::MembersLoaded { room, members } => mention::on_members_loaded(app, room, members),
         Action::MembersFailed { room } => mention::on_members_failed(app, room),

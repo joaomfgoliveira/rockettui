@@ -42,7 +42,13 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     } else {
         " Thread "
     };
-    let block = block(app, title);
+    let block = crate::ui::with_typing(
+        block(app, title),
+        app,
+        &pane.room,
+        Some(&pane.parent_id),
+        area.width,
+    );
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let notice = app.theme.messages_notice;
@@ -186,6 +192,33 @@ mod tests {
             },
         );
         app
+    }
+
+    #[test]
+    fn typing_in_the_thread_is_drawn_on_its_pane() {
+        let mut app = app_with_thread(160, 24);
+        update(
+            &mut app,
+            Action::RtTyping {
+                room: RoomId("quiet".to_string()),
+                thread: Some("1".to_string()),
+                name: "bob".to_string(),
+                typing: true,
+            },
+        );
+        let screen = render_to_string(&app, 160, 24);
+        let row = screen
+            .lines()
+            .find(|l| l.contains("bob is typing..."))
+            .expect("drawn");
+        let at = row.chars().count()
+            - row
+                .split("bob is typing")
+                .nth(1)
+                .expect("after")
+                .chars()
+                .count();
+        assert!(at > 80, "on the right pane: {row}");
     }
 
     #[test]

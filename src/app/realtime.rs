@@ -135,6 +135,8 @@ pub fn on_connected(app: &mut App) {
 
 pub fn on_disconnected(app: &mut App) {
     app.rt = RtState::Reconnecting;
+    // Nobody can be seen to stop while the connection is down.
+    app.typing.others.clear();
     // No updates arrive while the connection is down, so a held status could only go stale.
     super::presence::on_disconnected(app);
 }

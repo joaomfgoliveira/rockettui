@@ -186,6 +186,8 @@ pub async fn run(
         realtime.sync(&mut app);
         // The rooms whose deletes the realtime task follows; a no-op unless the room list changed.
         realtime.sync_rooms(&app);
+        // The open room's typing notices, and the user's own.
+        realtime.sync_typing(&mut app);
         if saw_key {
             key_deadline = app
                 .keys_pending()
@@ -234,6 +236,13 @@ pub async fn run(
             () = sleep_until_opt(thread_search_timer.deadline()) => {
                 batch.push(Action::ThreadListSearchDue);
             }
+            // Someone is shown as typing, or the user's own notice is out: a turn of the loop sends
+            // the clock, which ends what is too old.
+            () = sleep_until_opt(
+                app.typing
+                    .pending()
+                    .then(|| tokio::time::Instant::now() + std::time::Duration::from_secs(1))
+            ) => {}
             // An animated emoji is on screen: draw again for its next frame.
             () = sleep_until_opt(
                 (app.images.has_animation() || attach_animating)

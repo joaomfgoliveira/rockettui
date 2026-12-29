@@ -101,6 +101,25 @@ pub fn view(frame: &mut Frame, app: &App) {
     status::render_cmdline(frame, areas.cmdline, app);
 }
 
+/// `block` with who is typing in `room` (or in its thread) on its bottom border, when someone is.
+pub fn with_typing<'a>(
+    block: Block<'a>,
+    app: &App,
+    room: &crate::data::RoomId,
+    thread: Option<&str>,
+    width: u16,
+) -> Block<'a> {
+    // The corners and a space each side.
+    let room_for_text = usize::from(width).saturating_sub(4);
+    match crate::app::typing::line(app, room, thread, room_for_text) {
+        Some(text) => block.title_bottom(ratatui::text::Line::styled(
+            format!(" {text} "),
+            app.theme.messages_notice,
+        )),
+        None => block,
+    }
+}
+
 /// A bordered pane block. Border type and style come from the theme (D-11): thick for the
 /// focused pane and plain for the others unless theme.toml says otherwise. The border style also
 /// styles the title.

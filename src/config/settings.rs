@@ -136,6 +136,9 @@ pub struct Settings {
     /// `mention-autocomplete` specs). On by default; off draws no dot and reserves no column. The
     /// dots of the sidebar and the room switcher are not affected.
     pub author_presence: bool,
+    /// config.toml key `send_typing`: tell others when the user is typing (`typing-indicators`).
+    /// On by default; off sends nothing and still shows others.
+    pub send_typing: bool,
     /// config.toml key `inline_images`: draw image attachments inline (and fetch them) where the
     /// terminal can show images. On by default.
     pub inline_images: bool,
@@ -333,6 +336,7 @@ impl Default for Settings {
             follow_on_send: FollowOnSend::Always,
             link_preview: LinkPreviewMode::Compact,
             author_presence: true,
+            send_typing: true,
             inline_images: true,
             animate_images: true,
             image_max_rows: DEFAULT_IMAGE_MAX_ROWS,
@@ -360,6 +364,7 @@ const KNOWN_KEYS: &[&str] = &[
     "follow_on_send",
     "link_preview",
     "author_presence",
+    "send_typing",
     "inline_images",
     "animate_images",
     "image_max_rows",
@@ -486,6 +491,11 @@ pub fn parse(src: Option<&str>, out: &mut Vec<Problem>) -> Settings {
         && let Some(name) = reader.string(value, "theme")
     {
         settings.theme = name;
+    }
+    if let Some(value) = table.get("send_typing")
+        && let Some(on) = reader.boolean(value, "send_typing")
+    {
+        settings.send_typing = on;
     }
     if let Some(value) = table.get("author_presence")
         && let Some(on) = reader.boolean(value, "author_presence")
@@ -1323,6 +1333,17 @@ mod tests {
         assert_eq!(out[0].severity, Severity::Warning);
         assert_eq!(out[0].key.as_deref(), Some("open.movie"));
         let _ = (Image, Other);
+    }
+
+    #[test]
+    fn send_typing_setting() {
+        let (settings, out) = errors_of("");
+        assert!(out.is_empty() && settings.send_typing, "on by default");
+        let (settings, out) = errors_of("send_typing = false\n");
+        assert!(out.is_empty() && !settings.send_typing);
+        let (settings, out) = errors_of("send_typing = \"no\"\n");
+        assert!(settings.send_typing, "a bad value keeps the default");
+        assert_eq!(out[0].key.as_deref(), Some("send_typing"));
     }
 
     #[test]

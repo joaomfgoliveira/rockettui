@@ -110,12 +110,65 @@ pub fn wanted_rooms(rooms: &[crate::data::Room]) -> BTreeSet<String> {
         .collect()
 }
 
+/// One "I am typing" (or "I stopped") of the user, to send on the live connection.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TypingNotice {
+    pub room: String,
+    /// The thread's parent message, when the user is writing a reply.
+    pub thread: Option<String>,
+    /// The name the server expects for this user.
+    pub name: String,
+    pub typing: bool,
+}
+
+/// Redacted: the name is personal data.
+impl std::fmt::Debug for TypingNotice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "TypingNotice({}, {})", self.room, self.typing)
+    }
+}
+
+impl TypingNotice {
+    fn frame(&self, id: &str) -> String {
+        let activities: &[&str] = if self.typing {
+            &[events::TYPING_ACTIVITY]
+        } else {
+            &[]
+        };
+        let extras = match &self.thread {
+            Some(tmid) => json!({"tmid": tmid}),
+            None => json!({}),
+        };
+        ddp::method_frame(
+            id,
+            events::ROOM_STREAM,
+            &[
+                json!(format!("{}{}", self.room, events::ACTIVITY_SUFFIX)),
+                json!(self.name),
+                json!(activities),
+                extras,
+            ],
+        )
+    }
+}
+
+/// What the reducer's side asks of the task, as the task receives it.
+struct Inbox {
+    extra: Receiver<ExtraSub>,
+    rooms: watch::Receiver<BTreeSet<String>>,
+    /// The room whose typing notices are wanted: the open one.
+    typing_room: watch::Receiver<Option<String>>,
+    notices: Receiver<TypingNotice>,
+}
+
 /// Owns the running task. Dropping the handle stops the task and closes its socket, so
 /// `:reconnect` replaces the handle and quitting drops it.
 pub struct RtHandle {
     task: JoinHandle<()>,
     extra: Sender<ExtraSub>,
     rooms: watch::Sender<BTreeSet<String>>,
+    typing_room: watch::Sender<Option<String>>,
+    notices: Sender<TypingNotice>,
 }
 
 impl RtHandle {
@@ -130,6 +183,23 @@ impl RtHandle {
             *current = wanted;
             true
         })
+    }
+
+    /// Follow the typing notices of `room` only (`None` for no room).
+    pub fn set_typing_room(&self, room: Option<String>) {
+        self.typing_room.send_if_modified(|current| {
+            let changed = *current != room;
+            if changed {
+                *current = room;
+            }
+            changed
+        });
+    }
+
+    /// Send a typing notice. It is dropped when there is no live connection or the queue is full:
+    /// a late one would be wrong.
+    pub fn typing(&self, notice: TypingNotice) {
+        let _ = self.notices.try_send(notice);
     }
 
     /// Ask the live connection to subscribe to one more stream. `false` when the task is gone.
@@ -193,6 +263,18 @@ impl Supervisor {
         }
     }
 
+    /// Follow the open room's typing notices and send the user's own. Called after every reducer
+    /// batch; the notices are taken out of the app even when no task runs.
+    pub fn sync_typing(&mut self, app: &mut crate::app::App) {
+        let notices = std::mem::take(&mut app.typing.outbox);
+        if let Some(handle) = &self.handle {
+            handle.set_typing_room(app.current_room.as_ref().map(|room| room.0.clone()));
+            for notice in notices {
+                handle.typing(notice);
+            }
+        }
+    }
+
     /// Whether a task is running (for tests).
     #[cfg(test)]
     fn is_running(&self) -> bool {
@@ -204,8 +286,22 @@ impl Supervisor {
 pub fn spawn(config: RtConfig, tx: Sender<Action>, timing: Timing) -> RtHandle {
     let (extra, extra_rx) = mpsc::channel(8);
     let (rooms, rooms_rx) = watch::channel(BTreeSet::new());
-    let task = tokio::spawn(run(config, tx, extra_rx, rooms_rx, timing));
-    RtHandle { task, extra, rooms }
+    let (typing_room, typing_room_rx) = watch::channel(None);
+    let (notices, notices_rx) = mpsc::channel(8);
+    let inbox = Inbox {
+        extra: extra_rx,
+        rooms: rooms_rx,
+        typing_room: typing_room_rx,
+        notices: notices_rx,
+    };
+    let task = tokio::spawn(run(config, tx, inbox, timing));
+    RtHandle {
+        task,
+        extra,
+        rooms,
+        typing_room,
+        notices,
+    }
 }
 
 /// How one session ended.
@@ -219,16 +315,10 @@ enum End {
     Closed,
 }
 
-async fn run(
-    config: RtConfig,
-    tx: Sender<Action>,
-    mut extra: Receiver<ExtraSub>,
-    rooms: watch::Receiver<BTreeSet<String>>,
-    timing: Timing,
-) {
+async fn run(config: RtConfig, tx: Sender<Action>, mut inbox: Inbox, timing: Timing) {
     let mut attempt: u32 = 0;
     loop {
-        match session(&config, &tx, &mut extra, &rooms, &timing).await {
+        match session(&config, &tx, &mut inbox, &timing).await {
             End::Closed => return,
             End::Rejected => {
                 // Retrying a rejected token would only hammer the server: wait for `:reconnect`.
@@ -265,11 +355,12 @@ type Socket =
 struct Conn<'a> {
     ws: Socket,
     silence: Duration,
-    extra: &'a mut Receiver<ExtraSub>,
-    /// The rooms whose delete notifications are wanted, and the subscription id held for each room
-    /// this connection has subscribed to. A new connection starts with none held.
-    rooms: watch::Receiver<BTreeSet<String>>,
+    inbox: &'a mut Inbox,
+    /// The subscription id held for each room whose deletes this connection follows. A new
+    /// connection starts with none held.
     room_subs: BTreeMap<String, String>,
+    /// The room whose typing notices are subscribed, with the subscription id.
+    typing_sub: Option<(String, String)>,
     live: bool,
     sub_seq: u32,
     /// Frames that could not be parsed and were skipped. Only a count: nothing of a frame is kept.
@@ -284,7 +375,7 @@ impl Conn<'_> {
     /// Bring the per-room delete subscriptions in line with the wanted set: a `sub` for each room
     /// not held yet, an `unsub` for each held room no longer wanted.
     async fn sync_rooms(&mut self) -> Result<(), ()> {
-        let wanted = self.rooms.borrow_and_update().clone();
+        let wanted = self.inbox.rooms.borrow_and_update().clone();
         let removed: Vec<String> = self
             .room_subs
             .keys()
@@ -316,20 +407,67 @@ impl Conn<'_> {
         Ok(())
     }
 
+    /// Bring the one typing subscription in line with the open room.
+    async fn sync_typing_room(&mut self) -> Result<(), ()> {
+        let wanted = self.inbox.typing_room.borrow_and_update().clone();
+        if self.typing_sub.as_ref().map(|(rid, _)| rid) == wanted.as_ref() {
+            return Ok(());
+        }
+        if let Some((_, id)) = self.typing_sub.take() {
+            self.send(&ddp::unsub_frame(&id)).await?;
+        }
+        if let Some(rid) = wanted {
+            self.sub_seq += 1;
+            let id = format!("sub-typing-{}", self.sub_seq);
+            let frame = ddp::sub_frame(
+                &id,
+                events::ROOM_STREAM,
+                &[
+                    json!(format!("{rid}{}", events::ACTIVITY_SUFFIX)),
+                    json!(false),
+                ],
+            );
+            self.send(&frame).await?;
+            self.typing_sub = Some((rid, id));
+        }
+        Ok(())
+    }
+
     /// The next frame this client acts on. A DDP `ping` is answered here and never returned.
     /// `Err` when the socket closed or failed, or nothing arrived within `silence`.
     async fn next(&mut self) -> Result<ServerFrame, ()> {
         loop {
+            let live = self.live;
+            let Inbox {
+                extra,
+                rooms,
+                typing_room,
+                notices,
+            } = &mut *self.inbox;
             let wanted = async {
-                if self.live {
-                    self.extra.recv().await
+                if live {
+                    extra.recv().await
                 } else {
                     std::future::pending().await
                 }
             };
             let rooms_changed = async {
-                if self.live {
-                    self.rooms.changed().await
+                if live {
+                    rooms.changed().await
+                } else {
+                    std::future::pending().await
+                }
+            };
+            let typing_room_changed = async {
+                if live {
+                    typing_room.changed().await
+                } else {
+                    std::future::pending().await
+                }
+            };
+            let notice = async {
+                if live {
+                    notices.recv().await
                 } else {
                     std::future::pending().await
                 }
@@ -340,6 +478,16 @@ impl Conn<'_> {
                 }
                 Ok(()) = rooms_changed => {
                     self.sync_rooms().await?;
+                    continue;
+                }
+                Ok(()) = typing_room_changed => {
+                    self.sync_typing_room().await?;
+                    continue;
+                }
+                Some(notice) = notice => {
+                    self.sub_seq += 1;
+                    let frame = notice.frame(&format!("typing-{}", self.sub_seq));
+                    self.send(&frame).await?;
                     continue;
                 }
                 Some(sub) = wanted => {
@@ -386,15 +534,14 @@ async fn handshake<'a>(
     config: &RtConfig,
     ws: Socket,
     silence: Duration,
-    extra: &'a mut Receiver<ExtraSub>,
-    rooms: watch::Receiver<BTreeSet<String>>,
+    inbox: &'a mut Inbox,
 ) -> Result<Result<Conn<'a>, ()>, ()> {
     let mut conn = Conn {
         ws,
         silence,
-        extra,
-        rooms,
+        inbox,
         room_subs: BTreeMap::new(),
+        typing_sub: None,
         live: false,
         sub_seq: 0,
         skipped: 0,
@@ -442,21 +589,21 @@ async fn handshake<'a>(
     }
     // The delete notifications of every wanted room, after every connect.
     conn.sync_rooms().await?;
+    conn.sync_typing_room().await?;
     Ok(Ok(conn))
 }
 
 async fn session(
     config: &RtConfig,
     tx: &Sender<Action>,
-    extra: &mut Receiver<ExtraSub>,
-    rooms: &watch::Receiver<BTreeSet<String>>,
+    inbox: &mut Inbox,
     timing: &Timing,
 ) -> End {
     let established = tokio::time::timeout(timing.handshake, async {
         let (ws, _) = tokio_tungstenite::connect_async(config.url.as_str())
             .await
             .map_err(|_| ())?;
-        handshake(config, ws, timing.silence, &mut *extra, rooms.clone()).await
+        handshake(config, ws, timing.silence, &mut *inbox).await
     })
     .await;
     let mut conn = match established {
@@ -467,6 +614,8 @@ async fn session(
     if tx.send(Action::RtConnected).await.is_err() {
         return End::Closed;
     }
+    // Notices written while there was no connection are stale.
+    while conn.inbox.notices.try_recv().is_ok() {}
     conn.live = true;
     let live_since = Instant::now();
     loop {

@@ -650,6 +650,13 @@ fn sentinel_sweep() {
         }]),
         Action::MessagesLoaded(RoomId("r-general".to_string()), vec![message_with_body()]),
         Action::MeLoaded(BODY.to_string()),
+        Action::TypingName(BODY.to_string()),
+        Action::RtTyping {
+            room: crate::data::RoomId("r".to_string()),
+            thread: None,
+            name: BODY.to_string(),
+            typing: true,
+        },
         Action::MessageSent {
             room: RoomId("r-general".to_string()),
             id: "rt-test-1".to_string(),

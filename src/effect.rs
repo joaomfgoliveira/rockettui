@@ -719,9 +719,14 @@ pub async fn run(client: Result<Client, ApiError>, effect: Effect) -> Vec<Action
             Err(error) => vec![Action::LoadFailed(error)],
         },
         Effect::LoadMe => match client.me_with_id().await {
-            Ok(Some((name, id))) => std::iter::once(Action::MeLoaded(name))
-                .chain(id.map(Action::OwnIdLoaded))
-                .collect(),
+            Ok(Some((name, id))) => {
+                // Best effort: without it the user's typing is not sent.
+                let typing_name = client.typing_name().await.ok().flatten();
+                std::iter::once(Action::MeLoaded(name))
+                    .chain(id.map(Action::OwnIdLoaded))
+                    .chain(typing_name.map(Action::TypingName))
+                    .collect()
+            }
             Ok(None) | Err(_) => Vec::new(),
         },
         Effect::LoadHistory {

@@ -135,6 +135,13 @@ pub const CATALOG: &[Descriptor] = &[
         note: "presence dot after message authors",
     },
     Descriptor {
+        key: "send_typing",
+        kind: Kind::Bool,
+        apply: Apply::Live,
+        default: "true",
+        note: "tell others when you are typing",
+    },
+    Descriptor {
         key: "inline_images",
         kind: Kind::Bool,
         apply: Apply::Live,
@@ -223,6 +230,7 @@ pub fn display_value(settings: &Settings, key: &str) -> String {
         }
         .to_string(),
         "author_presence" => settings.author_presence.to_string(),
+        "send_typing" => settings.send_typing.to_string(),
         "inline_images" => settings.inline_images.to_string(),
         "image_max_rows" => settings.image_max_rows.to_string(),
         "animate_images" => settings.animate_images.to_string(),
@@ -253,6 +261,7 @@ pub fn copy_value(from: &Settings, to: &mut Settings, key: &str) {
         "key_timeout_ms" => to.key_timeout_ms = from.key_timeout_ms,
         "link_preview" => to.link_preview = from.link_preview,
         "author_presence" => to.author_presence = from.author_presence,
+        "send_typing" => to.send_typing = from.send_typing,
         "inline_images" => to.inline_images = from.inline_images,
         "image_max_rows" => to.image_max_rows = from.image_max_rows,
         "animate_images" => to.animate_images = from.animate_images,

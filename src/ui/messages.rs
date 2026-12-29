@@ -48,6 +48,9 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
         };
         block = block.title(Line::styled(threads, style).right_aligned());
     }
+    if let Some(room) = app.current_room.as_ref() {
+        block = crate::ui::with_typing(block, app, room, None, area.width);
+    }
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
