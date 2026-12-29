@@ -491,6 +491,16 @@ pub enum Action {
     },
     /// A message of `room` was deleted (`stream-notify-room` `<rid>/deleteMessage`). The payload
     /// has only the id, so there is no text to print.
+    /// Someone started or stopped typing in `room`, or in its thread `thread`. `Debug` never
+    /// prints the name.
+    RtTyping {
+        room: RoomId,
+        thread: Option<String>,
+        name: String,
+        typing: bool,
+    },
+    /// The name the server expects in this user's own typing notices.
+    TypingName(String),
     RtDeleted {
         room: RoomId,
         id: String,
@@ -819,6 +829,8 @@ impl std::fmt::Debug for Action {
             Action::RtSubscription { room, update } => {
                 write!(f, "RtSubscription({room:?}, {update:?})")
             }
+            Action::RtTyping { room, typing, .. } => write!(f, "RtTyping({room:?}, {typing})"),
+            Action::TypingName(_) => write!(f, "TypingName(..)"),
             Action::RtDeleted { room, id } => write!(f, "RtDeleted({room:?}, {id})"),
             Action::KeyTimeout => write!(f, "KeyTimeout"),
             Action::Counted(n, inner) => write!(f, "Counted({n}, {inner:?})"),

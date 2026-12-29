@@ -609,3 +609,63 @@ async fn the_supervisor_publishes_the_room_list_of_the_app() {
     let added = read_room_frames(&mut ws, 1).await;
     assert_eq!(added[0].2, delete_params("r2"));
 }
+
+// ---- typing notices
+
+#[tokio::test]
+async fn the_open_rooms_typing_is_followed_and_notices_are_sent() {
+    let (listener, config) = listener().await;
+    let (tx, mut rx) = mpsc::channel(16);
+    let handle = spawn(config, tx, fast());
+    handle.set_typing_room(Some("r1".to_string()));
+    let notice = |typing: bool, thread: Option<&str>| TypingNotice {
+        room: "r1".to_string(),
+        thread: thread.map(str::to_string),
+        name: "me".to_string(),
+        typing,
+    };
+    // Written before there is a connection: stale, never sent.
+    handle.typing(notice(true, None));
+    let mut ws = accept(&listener).await;
+    handshake(&mut ws, true).await.expect("accepted");
+    let sub = read_json(&mut ws).await;
+    assert_eq!(sub["params"], json!(["r1/user-activity", false]));
+    assert_eq!(rx.recv().await, Some(Action::RtConnected));
+
+    handle.typing(notice(true, Some("p1")));
+    let sent = read_json(&mut ws).await;
+    assert_eq!(sent["method"], "stream-notify-room");
+    assert_eq!(
+        sent["params"],
+        json!(["r1/user-activity", "me", ["user-typing"], {"tmid": "p1"}])
+    );
+    handle.typing(notice(false, None));
+    assert_eq!(
+        read_json(&mut ws).await["params"],
+        json!(["r1/user-activity", "me", [], {}])
+    );
+
+    handle.set_typing_room(Some("r2".to_string()));
+    let unsub = read_json(&mut ws).await;
+    assert_eq!((&unsub["msg"], &unsub["id"]), (&json!("unsub"), &sub["id"]));
+    assert_eq!(
+        read_json(&mut ws).await["params"],
+        json!(["r2/user-activity", false])
+    );
+}
+
+#[tokio::test]
+async fn the_typing_subscription_is_made_again_after_a_reconnect() {
+    let (listener, config) = listener().await;
+    let (tx, _rx) = mpsc::channel(16);
+    let handle = spawn(config, tx, fast());
+    handle.set_typing_room(Some("r1".to_string()));
+    for _ in 0..2 {
+        let mut ws = accept(&listener).await;
+        handshake(&mut ws, true).await.expect("accepted");
+        assert_eq!(
+            read_json(&mut ws).await["params"],
+            json!(["r1/user-activity", false])
+        );
+    }
+}

@@ -13,10 +13,10 @@ expression: out
 ┃    + platform            ┃│  key_timeout_ms            1000                  │
 ┃  ▾ People (1)            ┃│  link_preview              compact               │
 ┃  Recent                  ┃│  author_presence           true                  │
-┃   # random               ┃│  inline_images             true                  │
-┃   & secrets [e2e]        ┃│  image_max_rows            12                    │
-┃   # quiet                ┃│  animate_images            true                  │
-┃                          ┃│  inline_video              true                  │
+┃   # random               ┃│  send_typing               true                  │
+┃   & secrets [e2e]        ┃│  inline_images             true                  │
+┃   # quiet                ┃│  image_max_rows            12                    │
+┃                          ┃│  animate_images            true                  │
 ┃                          ┃│columns of the room list                          │
 ┃                          ┃│allowed: 10-60, default 28                        │
 ┃                          ┃│                                                  │

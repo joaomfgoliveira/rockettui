@@ -691,6 +691,18 @@ impl Client {
             .map(|name| (name, id)))
     }
 
+    /// The name this user's typing notices must carry: the real name when the server shows real
+    /// names (`UI_Use_Real_Name`), the username otherwise. `None` when that cannot be told.
+    pub async fn typing_name(&self) -> Result<Option<String>, ApiError> {
+        let Some(serde_json::Value::Bool(real)) = self.public_setting("UI_Use_Real_Name").await?
+        else {
+            return Ok(None);
+        };
+        let me: wire::MeResp = self.get_json("me", &[]).await?;
+        let name = if real { me.name } else { me.username };
+        Ok(name.filter(|name| !name.is_empty()))
+    }
+
     /// Ask the server for message `id` of `room` with `GET chat.getMessage` (D-15): the reconcile
     /// step before a retried `Unconfirmed` message is posted again. Any error means the answer is
     /// not known; the caller treats every non-200 as "not stored".
@@ -1212,6 +1224,20 @@ impl Client {
     /// that holds no `http(s)` address, or is not found, is `BadResponse`. Sends no text, room or
     /// user.
     pub async fn site_url(&self) -> Result<String, ApiError> {
+        let Some(serde_json::Value::String(url)) = self.public_setting("Site_Url").await? else {
+            return Err(ApiError::BadResponse);
+        };
+        let url = url.trim().trim_end_matches('/').to_string();
+        if url.starts_with("http://") || url.starts_with("https://") {
+            Ok(url)
+        } else {
+            Err(ApiError::BadResponse)
+        }
+    }
+
+    /// The value of the public setting `id`, `None` when the server lists no such setting or gives
+    /// it no value.
+    async fn public_setting(&self, id: &str) -> Result<Option<serde_json::Value>, ApiError> {
         let mut offset = 0usize;
         for _ in 0..SITE_URL_MAX_PAGES {
             let resp: wire::PublicSettingsResp = self
@@ -1224,25 +1250,15 @@ impl Client {
                 )
                 .await?;
             let listed = resp.settings.len();
-            if let Some(setting) = resp.settings.into_iter().find(|s| s.id == "Site_Url") {
-                return match setting.value {
-                    Some(serde_json::Value::String(url)) => {
-                        let url = url.trim().trim_end_matches('/').to_string();
-                        if url.starts_with("http://") || url.starts_with("https://") {
-                            Ok(url)
-                        } else {
-                            Err(ApiError::BadResponse)
-                        }
-                    }
-                    _ => Err(ApiError::BadResponse),
-                };
+            if let Some(setting) = resp.settings.into_iter().find(|s| s.id == id) {
+                return Ok(setting.value);
             }
             offset += listed;
             if listed == 0 || resp.total.is_some_and(|total| offset >= total) {
                 break;
             }
         }
-        Err(ApiError::BadResponse)
+        Ok(None)
     }
 
     /// The image of the custom emoji `name`, with `GET <server>/emoji-custom/<name>.<ext>` and the
@@ -2151,6 +2167,23 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn the_typing_name_follows_the_servers_name_setting() {
+        for (real, want) in [(true, "Ann Real"), (false, "ann")] {
+            let server = MockServer::start().await;
+            let body = format!(
+                r#"{{"settings":[{{"_id":"UI_Use_Real_Name","value":{real}}}],"total":1}}"#
+            );
+            mount_ok(&server, "settings.public", &body).await;
+            mount_ok(&server, "me", r#"{"username":"ann","name":"Ann Real"}"#).await;
+            let name = client_for(&server).typing_name().await;
+            assert_eq!(name, Ok(Some(want.to_string())));
+        }
+        let server = MockServer::start().await;
+        mount_ok(&server, "settings.public", r#"{"settings":[],"total":0}"#).await;
+        assert_eq!(client_for(&server).typing_name().await, Ok(None));
     }
 
     #[tokio::test]

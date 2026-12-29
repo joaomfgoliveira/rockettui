@@ -332,6 +332,8 @@ pub fn name_of(action: &Action) -> Option<&'static str> {
         | Action::NotifyFailed
         | Action::RtSubscription { .. }
         | Action::RtDeleted { .. }
+        | Action::RtTyping { .. }
+        | Action::TypingName(_)
         | Action::KeyTimeout
         | Action::Counted(..) => None,
     }

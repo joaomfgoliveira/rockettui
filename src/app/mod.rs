@@ -43,6 +43,7 @@ pub mod switcher;
 pub mod theme_picker;
 pub mod thread;
 pub mod thread_list;
+pub mod typing;
 pub mod update;
 pub mod video;
 
@@ -365,6 +366,8 @@ pub struct App {
     pub effects: Vec<crate::effect::Effect>,
     /// The state of the room load, for the status bar.
     pub conn: ConnState,
+    /// Who is typing, and the user's own notice (`typing-indicators`).
+    pub typing: typing::Typing,
     /// The realtime connection, for the status bar.
     pub rt: RtState,
     /// Set by `:reconnect`; only `run()` reads and clears it, and then restarts the realtime task.
@@ -474,6 +477,7 @@ impl App {
             quit_warned: false,
             effects: Vec::new(),
             conn: ConnState::Idle,
+            typing: typing::Typing::default(),
             rt: RtState::Off,
             restart_realtime: false,
             stale: std::collections::HashSet::new(),

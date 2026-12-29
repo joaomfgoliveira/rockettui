@@ -92,6 +92,7 @@ message_grouping_seconds = 180            # 0-3600, 0 turns grouping off
 follow_on_send           = "always"       # or "if_at_bottom"
 link_preview             = "compact"      # "off", "compact" or "normal"
 author_presence          = true           # a presence dot after each message author and in the @ box
+send_typing              = true           # tell others when you are typing; false still shows them
 inline_images            = true
 image_max_rows           = 12             # 3-40
 animate_images           = true

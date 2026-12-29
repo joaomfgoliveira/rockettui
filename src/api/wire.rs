@@ -174,6 +174,9 @@ pub struct WireCategory {
 pub struct MeResp {
     #[serde(default)]
     pub username: Option<String>,
+    /// The real name, sent in typing notices on a server that shows real names.
+    #[serde(default)]
+    pub name: Option<String>,
     /// The user's own id, to tell their follows from the others'.
     #[serde(default, rename = "_id")]
     pub id: Option<String>,

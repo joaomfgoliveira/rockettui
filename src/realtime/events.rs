@@ -9,6 +9,7 @@ use crate::api::map;
 use crate::api::wire::{WireMsg, WireSubDoc};
 use crate::data::{RoomId, Status, ThreadUnreadUpdate, UnreadUpdate};
 use crate::realtime::ddp::ServerFrame;
+use crate::ui::sanitize::sanitize_line;
 use serde_json::Value;
 use std::collections::HashSet;
 
@@ -21,6 +22,10 @@ const SUBSCRIPTIONS_SUFFIX: &str = "/subscriptions-changed";
 /// The per-room notification stream; its `<rid>/deleteMessage` event carries only `{_id}`.
 pub const ROOM_STREAM: &str = "stream-notify-room";
 pub const DELETE_SUFFIX: &str = "/deleteMessage";
+/// The room event that says who is typing: `[name, activities, {tmid?}]`, an empty list of
+/// activities meaning the user stopped.
+pub const ACTIVITY_SUFFIX: &str = "/user-activity";
+pub const TYPING_ACTIVITY: &str = "user-typing";
 /// The stream that tells every logged-in client when a user's status changes. Its `user-status`
 /// event carries `[userId, username, code, statusText, ...]`.
 pub const LOGGED_STREAM: &str = "stream-notify-logged";
@@ -90,6 +95,32 @@ pub fn action_for(frame: ServerFrame) -> Option<Action> {
                 status,
             })
         }
+        ROOM_STREAM if event.ends_with(ACTIVITY_SUFFIX) => {
+            let rid = event
+                .strip_suffix(ACTIVITY_SUFFIX)
+                .filter(|r| !r.is_empty())?;
+            let mut args = args.into_iter();
+            let name = args.next()?;
+            let name = sanitize_line(name.as_str()?).into_owned();
+            if name.is_empty() {
+                return None;
+            }
+            let typing = args
+                .next()?
+                .as_array()?
+                .iter()
+                .any(|a| a.as_str() == Some(TYPING_ACTIVITY));
+            let thread = args
+                .next()
+                .and_then(|extra| Some(extra.get("tmid")?.as_str()?.to_string()))
+                .filter(|id| !id.is_empty());
+            Some(Action::RtTyping {
+                room: RoomId(rid.to_string()),
+                thread,
+                name,
+                typing,
+            })
+        }
         ROOM_STREAM => {
             let rid = event
                 .strip_suffix(DELETE_SUFFIX)
@@ -116,6 +147,34 @@ mod tests {
             r#"{{"msg":"changed","collection":"{collection}","id":"id","fields":{{"eventName":"{event}","args":{args}}}}}"#
         ))
         .expect("frame")
+    }
+
+    #[test]
+    fn user_activity_becomes_rt_typing() {
+        let typing = |args: &str| action_for(changed(ROOM_STREAM, "r1/user-activity", args));
+        let want = |thread: Option<&str>, on: bool| {
+            Some(Action::RtTyping {
+                room: RoomId("r1".to_string()),
+                thread: thread.map(str::to_string),
+                name: "alice".to_string(),
+                typing: on,
+            })
+        };
+        assert_eq!(typing(r#"["alice",["user-typing"],{}]"#), want(None, true));
+        assert_eq!(typing(r#"["alice",[]]"#), want(None, false));
+        assert_eq!(typing(r#"["alice",["user-recording"]]"#), want(None, false));
+        assert_eq!(
+            typing(r#"["alice",["user-typing"],{"tmid":"p1"}]"#),
+            want(Some("p1"), true)
+        );
+        for bad in [
+            "[]",
+            r#"["",["user-typing"]]"#,
+            r#"["alice",true]"#,
+            r#"[1,[]]"#,
+        ] {
+            assert_eq!(typing(bad), None, "{bad}");
+        }
     }
 
     #[test]
