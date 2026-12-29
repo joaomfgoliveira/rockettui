@@ -81,6 +81,9 @@ pub struct AttachView<'a> {
     /// Milliseconds since the program started, which picks the frame of an animated image. Rows
     /// never depend on it.
     pub now_ms: u64,
+    /// True for the thread pane: its images are the pane's own copies (`AttachmentImages::state_on`),
+    /// which have their own terminal ids because their boxes are not the room's.
+    pub thread: bool,
 }
 
 /// No attachment images: for a caller (a test, a list that never draws them) that has none.
@@ -99,6 +102,7 @@ impl AttachView<'static> {
             keymap: None,
             player: None,
             now_ms: 0,
+            thread: false,
         }
     }
 }
@@ -208,7 +212,7 @@ pub fn image_rows(
         let Some(path) = attachment.path.as_deref() else {
             continue;
         };
-        let state = view.images.state(path);
+        let state = view.images.state_on(path, view.thread);
         if matches!(state, Some(ImageState::Failed)) {
             continue;
         }
@@ -271,7 +275,7 @@ pub fn video_rows(
         let Some(path) = attachment.path.as_deref() else {
             continue;
         };
-        let state = view.images.state(path);
+        let state = view.images.state_on(path, view.thread);
         if matches!(state, Some(ImageState::Failed)) {
             continue;
         }

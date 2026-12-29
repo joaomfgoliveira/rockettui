@@ -605,8 +605,8 @@ impl App {
             attach: crate::ui::attachment::AttachView {
                 images: &self.attachment_images,
                 graphics: self.graphics,
-                // Off here: only the open room's own pane draws attachment images
-                // (`pane_row_ctx`), not the thread pane, the results or the draft.
+                // Off here: only the open room's own pane (`pane_row_ctx`) and the thread pane
+                // (`thread_row_ctx`) draw attachment images, not the results or the draft.
                 enabled: false,
                 max_rows: self.settings.image_max_rows,
                 now_ms: self.anim_ms,
@@ -614,6 +614,7 @@ impl App {
                 video_enabled: false,
                 keymap: Some(&self.keymap),
                 player: self.video.as_ref(),
+                thread: false,
             },
             own_user: self.own_username.as_deref(),
             own_id: self.own_user_id.as_deref(),
@@ -636,6 +637,11 @@ impl App {
     pub fn thread_row_ctx(&self, msgs: &[Message]) -> crate::ui::wrap::RowCtx<'_> {
         let mut ctx = self.row_ctx(msgs);
         ctx.in_thread = true;
+        // The pane draws images and posters in its own copies; the player belongs to the room.
+        ctx.attach.enabled = self.settings.inline_images;
+        ctx.attach.video_enabled = self.settings.inline_video;
+        ctx.attach.thread = true;
+        ctx.attach.player = None;
         ctx.grouping = self.grouping();
         ctx.unread_threads = self
             .thread

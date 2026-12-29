@@ -69,7 +69,25 @@ pub struct AttachmentImages {
     pending_deletes: Vec<u32>,
 }
 
+/// The key of the thread pane's own copy of the image at `path`. The pane's box is not the room's
+/// box, and one terminal image has one placement size, so the pane draws from a copy under its own
+/// terminal ids. A server path always starts with `/`, so no path is such a key.
+fn thread_key(path: &str) -> String {
+    format!("thread:{path}")
+}
+
 impl AttachmentImages {
+    /// The state of the image at `path` as the room (`thread` false) or the thread pane draws it.
+    /// The pane draws its copy; a failure is final for both, so it is read from the original.
+    pub fn state_on(&self, path: &str, thread: bool) -> Option<&ImageState> {
+        if !thread {
+            return self.state(path);
+        }
+        self.state
+            .get(&thread_key(path))
+            .or_else(|| self.state(path).filter(|s| matches!(s, ImageState::Failed)))
+    }
+
     /// The state of the image at `path`, `None` while it is unknown, queued or on its way.
     pub fn state(&self, path: &str) -> Option<&ImageState> {
         self.state.get(path)
@@ -285,6 +303,7 @@ fn animated_original(attachment: &Attachment, animate: bool) -> Option<String> {
 /// asked for once per session, at most `MAX_IN_FLIGHT` run at a time, and the rest wait in order.
 pub fn request_images(app: &mut App) {
     crate::app::video::request_posters(app);
+    sync_thread_copies(app);
     if app.graphics != Graphics::Supported || !app.settings.inline_images {
         pump(app);
         return;
@@ -306,12 +325,100 @@ pub fn request_images(app: &mut App) {
                 .filter_map(|a| reference(a, animate)),
         );
     }
+    // The open thread's messages too, replies that are not in the main flow included.
+    for message in thread_messages(app) {
+        if message.kind == MessageKind::Normal {
+            wanted.extend(
+                message
+                    .attachments
+                    .iter()
+                    .filter_map(|a| reference(a, animate)),
+            );
+        }
+    }
     for image in wanted {
         if app.attachment_images.requested.insert(image.path.clone()) {
             app.attachment_images.queue.push_back(image);
         }
     }
     pump(app);
+}
+
+/// The messages of the open thread pane when it belongs to the open room: the ones whose images
+/// the pane draws.
+pub(crate) fn thread_messages(app: &App) -> &[crate::data::Message] {
+    match (app.thread.as_ref(), app.current_room.as_ref()) {
+        (Some(pane), Some(room)) if &pane.room == room => &pane.messages,
+        _ => &[],
+    }
+}
+
+/// The paths the thread pane draws an image for.
+fn thread_paths(app: &App) -> HashSet<String> {
+    let (images_on, video_on) = (app.settings.inline_images, app.settings.inline_video);
+    thread_messages(app)
+        .iter()
+        .filter(|m| m.kind == MessageKind::Normal)
+        .flat_map(|m| m.attachments.iter())
+        .filter(|a| {
+            (images_on && is_fetchable_image(a))
+                || (video_on && crate::app::video::is_fetchable_video(a))
+        })
+        .filter_map(|a| a.path.clone())
+        .collect()
+}
+
+/// Keep the thread pane's copies in step with its messages: a ready image the pane draws gets its
+/// own copy under new terminal ids, and the copy of one the pane no longer draws (the pane closed
+/// or moved on) is dropped and its terminal images deleted. Run after every action, so the copy is
+/// there before the pane is drawn.
+fn sync_thread_copies(app: &mut App) {
+    let wanted = if app.graphics == Graphics::Supported {
+        thread_paths(app)
+    } else {
+        HashSet::new()
+    };
+    let images = &mut app.attachment_images;
+    let stale: Vec<String> = images
+        .state
+        .keys()
+        .filter(|k| {
+            k.strip_prefix("thread:")
+                .is_some_and(|p| !wanted.contains(p))
+        })
+        .cloned()
+        .collect();
+    for key in stale {
+        if let Some(ImageState::Ready {
+            image,
+            id,
+            uploaded: true,
+            ..
+        }) = images.state.remove(&key)
+        {
+            images.pending_deletes.extend(id..id + image.frame_count());
+        }
+    }
+    for path in wanted {
+        let key = thread_key(&path);
+        if images.state.contains_key(&key) {
+            continue;
+        }
+        let Some(ImageState::Ready { image, dims, .. }) = images.state.get(&path).cloned() else {
+            continue;
+        };
+        let copy = match images.next_ids(image.frame_count()) {
+            Some(id) => ImageState::Ready {
+                image,
+                dims,
+                id,
+                uploaded: false,
+                placed: None,
+            },
+            None => ImageState::Failed,
+        };
+        images.state.insert(key, copy);
+    }
 }
 
 /// Start as many queued fetches as there are free slots: the images first, then the video posters
@@ -355,7 +462,8 @@ pub fn prepare_frame(app: &mut App) -> Vec<String> {
     let Some(room) = app.current_room.clone() else {
         return out;
     };
-    let wanted = wanted_placements(app, &room);
+    let mut wanted = wanted_placements(app, &room);
+    wanted.extend(wanted_thread_placements(app));
     let view_cells = app.image_view.as_ref().and_then(|view| {
         let pixels = view.pixels.as_ref()?;
         crate::ui::image_view::placement(app, (pixels.image.width, pixels.image.height))
@@ -497,14 +605,45 @@ pub(crate) fn delete_frames(out: &mut Vec<String>, first_id: u32, image: &Rgba) 
 /// way the rows are (`wrap::body_width`, `attachment::box_size`, `attachment::fitted`), so the
 /// placement and the drawn cells always agree.
 fn wanted_placements(app: &App, room: &crate::data::RoomId) -> Vec<(String, (usize, usize))> {
+    // With a narrow terminal the thread pane covers the room's pane: nothing of the room is drawn.
+    if app.thread.is_some() && !app.thread_has_own_input() {
+        return Vec::new();
+    }
     let msgs = app.messages.get(room).map_or(&[][..], Vec::as_slice);
+    let (width, height) = crate::app::messages::viewport(app);
+    let ctx = app.pane_row_ctx(room, msgs);
+    let top = crate::app::messages::view(app, room).top_row;
+    placements_in(app, msgs, &ctx, (width, height), top, false)
+}
+
+/// The same for the thread pane: its messages, its viewport and scroll, and its own copies of the
+/// images (keyed by `thread_key`).
+fn wanted_thread_placements(app: &App) -> Vec<(String, (usize, usize))> {
+    let msgs = thread_messages(app);
+    let ctx = app.thread_row_ctx(msgs);
+    let top = crate::app::thread::view(app).top_row;
+    placements_in(
+        app,
+        msgs,
+        &ctx,
+        crate::app::thread::viewport(app),
+        top,
+        true,
+    )
+}
+
+fn placements_in(
+    app: &App,
+    msgs: &[crate::data::Message],
+    ctx: &crate::ui::wrap::RowCtx<'_>,
+    (width, height): (u16, u16),
+    top: usize,
+    thread: bool,
+) -> Vec<(String, (usize, usize))> {
     if msgs.iter().all(|m| m.attachments.is_empty()) {
         return Vec::new();
     }
-    let (width, height) = crate::app::messages::viewport(app);
-    let ctx = app.pane_row_ctx(room, msgs);
-    let starts = crate::app::messages::row_starts_of(msgs, width, &ctx);
-    let top = crate::app::messages::view(app, room).top_row;
+    let starts = crate::app::messages::row_starts_of(msgs, width, ctx);
     let height = usize::from(height);
     let (from, to) = (top.saturating_sub(height), top + 2 * height);
     let mut out: Vec<(String, (usize, usize))> = Vec::new();
@@ -512,7 +651,7 @@ fn wanted_placements(app: &App, room: &crate::data::RoomId) -> Vec<(String, (usi
         if starts[i + 1] <= from || starts[i] >= to || msg.kind != MessageKind::Normal {
             continue;
         }
-        let body = crate::ui::wrap::body_width(msg, usize::from(width), &ctx);
+        let body = crate::ui::wrap::body_width(msg, usize::from(width), ctx);
         let images_on = app.settings.inline_images;
         let video_on = app.settings.inline_video;
         for attachment in msg.attachments.iter().filter(|a| {
@@ -522,10 +661,15 @@ fn wanted_placements(app: &App, room: &crate::data::RoomId) -> Vec<(String, (usi
             let Some(path) = attachment.path.as_ref() else {
                 continue;
             };
-            let Some(ImageState::Ready { image, .. }) = app.attachment_images.state(path) else {
+            let key = if thread {
+                thread_key(path)
+            } else {
+                path.clone()
+            };
+            let Some(ImageState::Ready { image, .. }) = app.attachment_images.state(&key) else {
                 continue;
             };
-            if out.iter().any(|(p, _)| p == path) {
+            if out.iter().any(|(p, _)| *p == key) {
                 continue;
             }
             let boxed =
@@ -534,7 +678,7 @@ fn wanted_placements(app: &App, room: &crate::data::RoomId) -> Vec<(String, (usi
                 continue;
             }
             let cells = crate::ui::attachment::fitted(boxed, (image.width, image.height));
-            out.push((path.clone(), cells));
+            out.push((key, cells));
         }
     }
     out
@@ -746,6 +890,212 @@ pub(crate) mod tests {
         reply[0].tmid = Some("parent".to_string());
         tick(&mut app);
         assert!(fetches(&app).is_empty());
+    }
+
+    /// `room_app` with the thread pane open, wide enough to sit beside the room's pane, on a
+    /// parent that has `parent_path` and a reply (not in the main flow) that has `reply_path`.
+    fn thread_app(parent_path: &str, reply_path: &str) -> App {
+        use crate::app::messages::MsgView;
+        use crate::app::thread::{ThreadLoad, ThreadPane};
+        let mut app = room_app(vec![vec![image_attachment(parent_path)]]);
+        app.size = ratatui::layout::Size::new(160, 40);
+        let room = app.current_room.clone().expect("room");
+        let parent = app.messages[&room][0].clone();
+        let reply = Message {
+            room_id: room.clone(),
+            tmid: Some(parent.id.clone()),
+            attachments: vec![image_attachment(reply_path)],
+            ..sample_message("r-1")
+        };
+        app.thread = Some(ThreadPane {
+            room,
+            parent_id: parent.id.clone(),
+            origin: parent.id.clone(),
+            messages: vec![parent, reply],
+            view: MsgView::default(),
+            load: ThreadLoad::Loaded,
+            total: 1,
+            next_offset: 1,
+            loading_more: false,
+            from_list: false,
+        });
+        app.effects.clear();
+        app
+    }
+
+    #[test]
+    fn the_image_of_a_thread_reply_is_asked_for_once_the_pane_is_open() {
+        let (parent, reply) = ("/file-upload/a/p.png", "/file-upload/b/r.png");
+        let mut app = thread_app(parent, reply);
+        tick(&mut app);
+        let asked = fetches(&app);
+        assert!(asked.contains(&reply.to_string()), "{asked:?}");
+        assert_eq!(asked.len(), 2, "the parent's and the reply's, once each");
+        app.effects.clear();
+        tick(&mut app);
+        assert!(fetches(&app).is_empty());
+    }
+
+    #[test]
+    fn nothing_of_a_thread_is_asked_for_without_images_or_with_them_off() {
+        let mut app = thread_app("/file-upload/a/p.png", "/file-upload/b/r.png");
+        app.graphics = Graphics::Unsupported;
+        tick(&mut app);
+        assert!(fetches(&app).is_empty());
+        app.graphics = Graphics::Supported;
+        app.settings.inline_images = false;
+        tick(&mut app);
+        assert!(fetches(&app).is_empty());
+    }
+
+    #[test]
+    fn the_pane_draws_its_own_copy_of_an_image_the_room_shows_too() {
+        let (parent, reply) = ("/file-upload/a/p.png", "/file-upload/b/r.png");
+        let mut app = thread_app(parent, reply);
+        tick(&mut app);
+        ready_in(&mut app, parent, 640, 480);
+        ready_in(&mut app, reply, 640, 480);
+        let commands = prepare_frame(&mut app);
+        // The parent twice (the room's and the pane's, with their own ids), the reply once.
+        assert_eq!(count(&commands, "a=t,"), 3, "{commands:?}");
+        assert_eq!(count(&commands, "a=p,"), 3);
+        let id_of = |key: &str| match app.attachment_images.state(key) {
+            Some(ImageState::Ready {
+                id, uploaded: true, ..
+            }) => *id,
+            other => panic!("{key}: {other:?}"),
+        };
+        assert_ne!(id_of(parent), id_of(&thread_key(parent)));
+        // The pane's boxes are narrower than the room's.
+        let cells = |key: &str| match app.attachment_images.state(key) {
+            Some(ImageState::Ready {
+                placed: Some(c), ..
+            }) => *c,
+            other => panic!("{key}: {other:?}"),
+        };
+        assert!(cells(&thread_key(parent)).0 <= cells(parent).0);
+        assert!(prepare_frame(&mut app).is_empty(), "nothing changed");
+    }
+
+    #[test]
+    fn closing_the_pane_drops_its_copies_and_deletes_their_images() {
+        let (parent, reply) = ("/file-upload/a/p.png", "/file-upload/b/r.png");
+        let mut app = thread_app(parent, reply);
+        tick(&mut app);
+        ready_in(&mut app, reply, 640, 480);
+        prepare_frame(&mut app);
+        let copy = match app.attachment_images.state(&thread_key(reply)) {
+            Some(ImageState::Ready {
+                id, uploaded: true, ..
+            }) => *id,
+            other => panic!("{other:?}"),
+        };
+        app.thread = None;
+        tick(&mut app);
+        assert!(app.attachment_images.state(&thread_key(reply)).is_none());
+        let commands = prepare_frame(&mut app);
+        assert_eq!(count(&commands, &format!("i={copy}")), 1, "{commands:?}");
+        assert!(matches!(
+            app.attachment_images.state(reply),
+            Some(ImageState::Ready { .. })
+        ));
+    }
+
+    /// The text of the thread pane, the right half of the 160 column screen.
+    fn pane_screen(app: &App) -> String {
+        let buffer = crate::test_util::render_buffer(app, 160, 40);
+        (0..40)
+            .map(|y| {
+                (80..160)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn the_thread_pane_draws_a_ready_image_and_only_the_caption_of_a_failed_one() {
+        let (parent, reply) = ("/file-upload/a/p.png", "/file-upload/b/r.png");
+        let mut app = thread_app(parent, reply);
+        tick(&mut app);
+        assert!(pane_screen(&app).contains("loading image"));
+        ready_in(&mut app, reply, 640, 480);
+        prepare_frame(&mut app);
+        assert!(pane_screen(&app).contains('\u{10EEEE}'));
+        app.attachment_images = AttachmentImages::default();
+        app.attachment_images.set_state(parent, ImageState::Failed);
+        app.attachment_images.set_state(reply, ImageState::Failed);
+        let screen = pane_screen(&app);
+        assert!(screen.contains("sample"), "{screen}");
+        assert!(!screen.contains("loading image"), "{screen}");
+        assert!(!screen.contains('\u{10EEEE}'), "{screen}");
+    }
+
+    #[test]
+    fn scrolling_the_pane_frees_its_far_images_and_places_them_again() {
+        let (parent, reply) = ("/file-upload/a/p.png", "/file-upload/b/r.png");
+        let mut app = thread_app(parent, reply);
+        let pane = app.thread.as_mut().expect("pane");
+        let filler: Vec<Message> = (0..400)
+            .map(|i| Message {
+                tmid: pane.messages[1].tmid.clone(),
+                room_id: pane.room.clone(),
+                ..sample_message(&format!("f-{i}"))
+            })
+            .collect();
+        pane.messages.extend(filler);
+        tick(&mut app);
+        ready_in(&mut app, reply, 640, 480);
+        app.thread.as_mut().expect("pane").view.cursor = 0;
+        prepare_frame(&mut app);
+        let key = thread_key(reply);
+        let uploaded = |app: &App| {
+            matches!(
+                app.attachment_images.state(&key),
+                Some(ImageState::Ready { uploaded: true, .. })
+            )
+        };
+        assert!(uploaded(&app));
+        app.thread.as_mut().expect("pane").view.cursor = 401;
+        // Over the bound, so what is far from both panes is freed.
+        for i in 0..MAX_UPLOADED {
+            let path = format!("/file-upload/x/{i}.png");
+            app.attachment_images.set_state(
+                &path,
+                ImageState::Ready {
+                    image: Rgba::default(),
+                    dims: None,
+                    id: u32::MAX - i as u32,
+                    uploaded: true,
+                    placed: None,
+                },
+            );
+        }
+        prepare_frame(&mut app);
+        assert!(!uploaded(&app));
+        app.thread.as_mut().expect("pane").view.cursor = 0;
+        let commands = prepare_frame(&mut app);
+        assert!(uploaded(&app));
+        assert!(count(&commands, "a=p,") >= 1, "{commands:?}");
+    }
+
+    #[test]
+    fn a_pane_that_covers_the_room_places_only_its_own_images() {
+        let (parent, reply) = ("/file-upload/a/p.png", "/file-upload/b/r.png");
+        let mut app = thread_app(parent, reply);
+        app.size = ratatui::layout::Size::new(80, 40);
+        tick(&mut app);
+        ready_in(&mut app, parent, 640, 480);
+        let commands = prepare_frame(&mut app);
+        assert_eq!(count(&commands, "a=p,"), 1, "{commands:?}");
+        assert!(matches!(
+            app.attachment_images.state(parent),
+            Some(ImageState::Ready {
+                uploaded: false,
+                ..
+            })
+        ));
     }
 
     #[test]
