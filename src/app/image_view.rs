@@ -82,18 +82,22 @@ pub fn images_of(message: &Message) -> Vec<&Attachment> {
         .collect()
 }
 
-/// The room and the message under the cursor when the messages pane is focused: what `show_image`
-/// acts on, and what the context popup checks before it lists the action. `None` for any other
-/// pane or no open room.
+/// The room and the message under the cursor when the messages pane or the thread pane is focused:
+/// what `show_image` acts on, and what the context popup checks before it lists the action. `None`
+/// for any other pane or no open room.
 pub(crate) fn message_under_cursor(app: &App) -> Option<(RoomId, &Message)> {
-    if app.mode != Mode::Normal || app.focus != Focus::Messages {
+    if app.mode != Mode::Normal {
         return None;
     }
     let room = app.current_room.clone()?;
-    let message = app
-        .messages
-        .get(&room)?
-        .get(messages::view(app, &room).cursor)?;
+    let message = match app.focus {
+        Focus::Messages => app
+            .messages
+            .get(&room)?
+            .get(messages::view(app, &room).cursor)?,
+        Focus::Thread => crate::app::thread::under_pane_cursor(app, &room)?,
+        _ => return None,
+    };
     Some((room, message))
 }
 
@@ -154,11 +158,7 @@ pub fn open(app: &mut App) {
 /// The message the view is on, and its images, `None` when the view is closed or the message is
 /// gone.
 fn current<'a>(app: &'a App, view: &ImageView) -> Option<Vec<&'a Attachment>> {
-    let message = app
-        .messages
-        .get(&view.room)?
-        .iter()
-        .find(|m| m.id == view.id)?;
+    let message = crate::app::thread::held_message(app, &view.room, &view.id)?;
     let images = images_of(message);
     (!images.is_empty()).then_some(images)
 }
@@ -454,6 +454,41 @@ mod tests {
                 decoded: pixels(16, 16),
             },
         );
+    }
+
+    #[test]
+    fn gp_opens_the_image_of_a_message_in_the_thread_pane() {
+        use crate::app::messages::MsgView;
+        use crate::app::thread::{ThreadLoad, ThreadPane};
+        let mut app = app_with(vec![]);
+        let room = app.current_room.clone().expect("room");
+        let reply = Message {
+            room_id: room.clone(),
+            tmid: Some("m-img".to_string()),
+            body: "in the thread".to_string(),
+            attachments: vec![att(A, "one.png")],
+            plain_text: false,
+            ..sample_message("r-1")
+        };
+        app.thread = Some(ThreadPane {
+            room,
+            parent_id: "m-img".to_string(),
+            origin: "m-img".to_string(),
+            messages: vec![reply],
+            view: MsgView::default(),
+            load: ThreadLoad::Loaded,
+            total: 1,
+            next_offset: 1,
+            loading_more: false,
+            from_list: false,
+        });
+        app.focus = Focus::Thread;
+        ready(&mut app, A);
+        press(&mut app, "gp");
+        assert!(app.image_view.is_some(), "{:?}", status(&app));
+        press(&mut app, "<Esc>");
+        assert!(app.image_view.is_none());
+        assert_eq!(app.focus, Focus::Thread, "back in the pane");
     }
 
     /// The text of the status line, `None` when there is none.

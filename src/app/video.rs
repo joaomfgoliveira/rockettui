@@ -147,6 +147,18 @@ pub fn request_posters(app: &mut App) {
                 .filter_map(|a| reference(a, &app.settings.ffmpeg)),
         );
     }
+    // The open thread's messages too, replies that are not in the main flow included.
+    for message in crate::app::attachments::thread_messages(app) {
+        if message.kind == MessageKind::Normal {
+            wanted.extend(
+                message
+                    .attachments
+                    .iter()
+                    .filter(|a| is_small(a))
+                    .filter_map(|a| reference(a, &app.settings.ffmpeg)),
+            );
+        }
+    }
     for video in wanted {
         app.attachment_images.queue_video(video, false);
     }
